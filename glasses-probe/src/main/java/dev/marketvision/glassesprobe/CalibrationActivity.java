@@ -27,6 +27,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 
 public final class CalibrationActivity extends ComponentActivity {
     private static final int GREEN = Color.rgb(130, 255, 168);
@@ -40,7 +41,9 @@ public final class CalibrationActivity extends ComponentActivity {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private ProcessCameraProvider provider;
     private ImageAnalysis analysis;
+    private BarcodeProbeAnalyzer barcodeAnalyzer;
     private Button toggle;
+    private Button scan;
     private TextView status;
     private TextView viewport;
     private View topSpace;
@@ -62,7 +65,12 @@ public final class CalibrationActivity extends ComponentActivity {
             setPositionEditing(false);
         }
     };
-    private boolean running;
+    private enum CameraMode { OFF, FRAMES, BARCODE }
+
+    private CameraMode mode = CameraMode.OFF;
+    private CameraMode pendingMode = CameraMode.FRAMES;
+    private String firstBarcode;
+    private long firstReadDelay;
     private int session;
     private long startedAt;
     private long firstFrameDelay;
@@ -80,7 +88,7 @@ public final class CalibrationActivity extends ComponentActivity {
         getOnBackPressedDispatcher().addCallback(this, closeSettings);
 
         var permission = registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
-            if (granted) startCamera();
+            if (granted) startCamera(pendingMode);
             else status.setText(R.string.camera_denied);
         });
 
@@ -116,15 +124,9 @@ public final class CalibrationActivity extends ComponentActivity {
         layout.addView(status);
 
         actions = controls(layout);
-        toggle = control(actions, R.string.camera_start, () -> {
-            if (running) {
-                stopCamera(R.string.camera_off);
-            } else if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                startCamera();
-            } else {
-                permission.launch(Manifest.permission.CAMERA);
-            }
-        });
+        Runnable requestPermission = () -> permission.launch(Manifest.permission.CAMERA);
+        toggle = control(actions, R.string.camera_start, () -> toggleCamera(CameraMode.FRAMES, requestPermission));
+        scan = control(actions, R.string.scan_start, () -> toggleCamera(CameraMode.BARCODE, requestPermission));
         settings = control(actions, R.string.settings, () -> setPositionEditing(true));
 
         adjustments = controls(layout);
@@ -250,14 +252,29 @@ public final class CalibrationActivity extends ComponentActivity {
         else settings.requestFocus();
     }
 
-    private void startCamera() {
-        if (running) return;
-        running = true;
+    private void toggleCamera(CameraMode requested, Runnable requestPermission) {
+        if (mode == requested) {
+            stopCamera(R.string.camera_off);
+        } else if (mode == CameraMode.OFF) {
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                startCamera(requested);
+            } else {
+                pendingMode = requested;
+                requestPermission.run();
+            }
+        }
+    }
+
+    private void startCamera(CameraMode requested) {
+        if (mode != CameraMode.OFF) return;
+        mode = requested;
         int token = ++session;
         startedAt = SystemClock.elapsedRealtime();
         firstFrameDelay = -1;
+        firstReadDelay = -1;
+        firstBarcode = null;
         frames = 0;
-        toggle.setText(R.string.camera_stop);
+        updateCameraControls();
         status.setText(R.string.camera_waiting);
 
         var main = ContextCompat.getMainExecutor(this);
@@ -269,7 +286,8 @@ public final class CalibrationActivity extends ComponentActivity {
                 analysis = new ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build();
-                analysis.setAnalyzer(main, frame -> inspectFrame(token, frame));
+                if (mode == CameraMode.BARCODE) barcodeAnalyzer = new BarcodeProbeAnalyzer();
+                analysis.setAnalyzer(main, frame -> inspectFrame(token, frame, main));
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, analysis);
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
@@ -283,21 +301,38 @@ public final class CalibrationActivity extends ComponentActivity {
         }, START_TIMEOUT_MS);
     }
 
-    private void inspectFrame(int token, ImageProxy frame) {
-        int width = frame.getWidth();
-        int height = frame.getHeight();
-        frame.close();
-        if (token != session) return;
-
-        frameWidth = width;
-        frameHeight = height;
+    private void inspectFrame(int token, ImageProxy frame, Executor completionExecutor) {
+        if (token != session) {
+            frame.close();
+            return;
+        }
+        frameWidth = frame.getWidth();
+        frameHeight = frame.getHeight();
         if (firstFrameDelay < 0) {
             long now = SystemClock.elapsedRealtime();
             firstFrameDelay = now - startedAt;
             sampleStart = now;
+            if (mode == CameraMode.BARCODE) status.setText(R.string.scan_aim);
             mainHandler.postDelayed(() -> reportRate(token), 1_000);
-        } else {
+        }
+
+        if (barcodeAnalyzer == null) {
             frames++;
+            frame.close();
+        } else {
+            barcodeAnalyzer.analyze(frame, completionExecutor, (success, code) -> {
+                if (token != session) return;
+                if (!success) {
+                    stopCamera(R.string.scan_error);
+                    return;
+                }
+                frames++;
+                if (code != null && firstBarcode == null) {
+                    firstBarcode = code;
+                    firstReadDelay = SystemClock.elapsedRealtime() - startedAt - firstFrameDelay;
+                    status.setText(getString(R.string.scan_result, firstBarcode, firstReadDelay));
+                }
+            });
         }
     }
 
@@ -305,23 +340,40 @@ public final class CalibrationActivity extends ComponentActivity {
         if (token != session) return;
         long now = SystemClock.elapsedRealtime();
         double fps = frames * 1_000.0 / (now - sampleStart);
-        status.setText(getString(R.string.camera_running, frameWidth, frameHeight, fps, firstFrameDelay));
+        if (mode == CameraMode.BARCODE) {
+            String result = firstBarcode == null ? getString(R.string.scan_aim)
+                : getString(R.string.scan_result, firstBarcode, firstReadDelay);
+            status.setText(getString(R.string.scan_running, result, frameWidth, frameHeight, fps));
+        } else {
+            status.setText(getString(R.string.camera_running, frameWidth, frameHeight, fps, firstFrameDelay));
+        }
         sampleStart = now;
         frames = 0;
         mainHandler.postDelayed(() -> reportRate(token), 1_000);
     }
 
+    private void updateCameraControls() {
+        toggle.setEnabled(mode != CameraMode.BARCODE);
+        toggle.setText(mode == CameraMode.FRAMES ? R.string.camera_stop : R.string.camera_start);
+        scan.setEnabled(mode != CameraMode.FRAMES);
+        scan.setText(mode == CameraMode.BARCODE ? R.string.scan_stop : R.string.scan_start);
+    }
+
     private void stopCamera(int message) {
         ++session;
         mainHandler.removeCallbacksAndMessages(null);
-        running = false;
+        mode = CameraMode.OFF;
         if (analysis != null) {
             analysis.clearAnalyzer();
             if (provider != null) provider.unbind(analysis);
             analysis = null;
         }
+        if (barcodeAnalyzer != null) {
+            barcodeAnalyzer.close();
+            barcodeAnalyzer = null;
+        }
         status.setText(message);
-        toggle.setText(R.string.camera_start);
+        updateCameraControls();
     }
 
     private final class CalibrationMarks extends View {

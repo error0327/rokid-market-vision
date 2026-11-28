@@ -8,6 +8,12 @@
     <string name="position_center">Center</string>
     <string name="position_down">Down</string>
     <string name="position_done">Done</string>
+    <string name="scan_start">Scan barcode</string>
+    <string name="scan_stop">Stop scanning</string>
+    <string name="scan_aim">Aim at one retail barcode</string>
+    <string name="scan_result">Code %1$s · first read %2$d ms</string>
+    <string name="scan_running">%1$s\n%2$d × %3$d · %4$.1f analyzed/s</string>
+    <string name="scan_error">Barcode analysis failed. Try again.</string>
     <string name="camera_off">Camera off</string>
     <string name="camera_start">Start camera test</string>
     <string name="camera_stop">Stop camera test</string>
