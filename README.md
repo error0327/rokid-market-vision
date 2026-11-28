@@ -1,0 +1,54 @@
+# Market Vision AI
+
+An Android shopping assistant for the Israeli market. Phase 1 includes on-device barcode recognition, official branch price comparisons, Open Food Facts product details and a green HUD simulator. Add up to four products to compare their published prices.
+
+## Run the backend
+
+From the project root with Python 3.13:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
+.\.venv\Scripts\python.exe -m backend.ingest shufersal 1 2
+.\.venv\Scripts\python.exe -m backend.ingest carrefour 2 4 89 116 128
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8765 --no-access-log
+```
+
+Repeat the import commands to refresh the seven pilot branches in Tel Aviv, Jerusalem and Ashkelon. The importer reads full retailer snapshots. Intra-day changes and specials can appear at the retailer before they appear here. The app shows the file publication time and retailer item change time separately.
+
+| Optional server variable | Purpose |
+| --- | --- |
+| `MARKET_DB` | Alternate SQLite path. Pass the same path to the importer with `--db`. |
+| `MARKET_OFF_USER_AGENT` | Open Food Facts user agent in `AppName/Version (contact email)` format. Set before public deployment. |
+| `CHEAPERSAL_API_KEY` | Server-only optional key. Enables Cheapersal with official snapshots as fallback. |
+
+## Run Android on Pixel 7 Pro
+
+Use JDK 17 and Android SDK Platform 35. In a second terminal:
+
+```powershell
+.\gradlew.bat :app:assembleDebug :app:lintDebug
+adb devices -l
+adb -s EMULATOR_SERIAL emu avd name
+adb -s EMULATOR_SERIAL shell pm list users
+adb -s EMULATOR_SERIAL install --user 0 -r app/build/outputs/apk/debug/app-debug.apk
+adb -s EMULATOR_SERIAL shell am start --user 0 -W -n dev.marketvision.app/.MainActivity
+```
+
+Confirm the serial belongs to **Pixel_7_Pro** and verify user 0 before installing. The debug build defaults to the emulator host alias `10.0.2.2:8765`. Set `-PmarketApiUrl=https://your-market-api.example` for a different backend. A release build requires a configured HTTPS endpoint for lookup.
+
+- Try barcode `72940754` and choose **תל אביב** (Tel Aviv) to see branch comparison and unit prices when available.
+- Try `7290000072753` or `3017620422003` for additional product lookups.
+- On Android 13 and later, use the app's language setting for English, Hebrew, Arabic or Russian. Older versions follow the system locale.
+- Run `python -m unittest backend.test_market` for deterministic backend checks.
+
+The app sends a barcode, selected city and UI language to the backend. Images stay on the device. Check the packaging for current ingredients and allergens.
+
+## Verified on 28 November 2026
+
+- Android debug and unsigned release builds passed. Debug lint reported zero errors and a Gradle upgrade advisory. Five backend tests passed.
+- On the Pixel 7 Pro emulator, the app rejected an invalid check digit, decoded an EAN-13 from a selected photo, rendered the virtual camera preview, displayed Open Food Facts ingredients and nutrition, and compared two products. English, Hebrew, Arabic and Russian rendered with the expected layout direction.
+- The live pilot offered three Tel Aviv prices for barcode `72940754`, including ₪3.40 and ₪3.60 from official Carrefour and Shufersal files. The test verified file dates, source labels, city filtering, per-litre prices and the displayed ₪0.20 difference.
+- Live barcode decoding through the camera preview and physical Rokid behaviour are unverified. The authenticated Cheapersal route needs an API key.
+
+[Architecture](docs/ARCHITECTURE.md) · [Source and device research](docs/RESEARCH.md) · [Roadmap](docs/ROADMAP.md)
