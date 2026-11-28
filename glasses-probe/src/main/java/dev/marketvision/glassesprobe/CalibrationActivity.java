@@ -10,6 +10,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -17,6 +18,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.ImageAnalysis;
@@ -29,12 +31,37 @@ import java.util.concurrent.ExecutionException;
 public final class CalibrationActivity extends ComponentActivity {
     private static final int GREEN = Color.rgb(130, 255, 168);
     private static final long START_TIMEOUT_MS = 10_000;
+    private static final String DISPLAY_POSITION = "display_position";
+    private static final int MAX_POSITION_STEPS = 4;
+    private static final int DEFAULT_POSITION_STEPS = -2;
+    private static final int STEP_PERCENT = 3;
+    private static final int TRAVEL_PERCENT = MAX_POSITION_STEPS * STEP_PERCENT;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private ProcessCameraProvider provider;
     private ImageAnalysis analysis;
     private Button toggle;
     private TextView status;
+    private TextView viewport;
+    private View topSpace;
+    private View bottomSpace;
+    private LinearLayout actions;
+    private LinearLayout adjustments;
+    private Button settings;
+    private Button up;
+    private Button down;
+    private Button center;
+    private Button done;
+    private int positionSteps;
+    private int viewportWidth;
+    private int viewportHeight;
+    private boolean editingPosition;
+    private final OnBackPressedCallback closeSettings = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
+            setPositionEditing(false);
+        }
+    };
     private boolean running;
     private int session;
     private long startedAt;
@@ -49,27 +76,34 @@ public final class CalibrationActivity extends ComponentActivity {
         super.onCreate(state);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().getDecorView().setKeepScreenOn(true);
+        positionSteps = clampPosition(getPreferences(MODE_PRIVATE).getInt(DISPLAY_POSITION, DEFAULT_POSITION_STEPS));
+        getOnBackPressedDispatcher().addCallback(this, closeSettings);
 
         var permission = registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
             if (granted) startCamera();
             else status.setText(R.string.camera_denied);
         });
 
+        LinearLayout screen = new LinearLayout(this);
+        screen.setOrientation(LinearLayout.VERTICAL);
+        screen.setBackgroundColor(Color.BLACK);
+
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setGravity(Gravity.CENTER_HORIZONTAL);
-        layout.setBackgroundColor(Color.BLACK);
         int inset = Math.round(8 * getResources().getDisplayMetrics().density);
         layout.setPadding(inset, inset, inset, inset);
 
         TextView title = text(18);
         title.setText(R.string.title);
         layout.addView(title);
-        TextView viewport = text(12);
+        viewport = text(12);
         layout.addView(viewport);
-        layout.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
-                viewport.setText(getString(R.string.viewport, right - left, bottom - top));
+        screen.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != viewportWidth || bottom - top != viewportHeight) {
+                viewportWidth = right - left;
+                viewportHeight = bottom - top;
+                updatePositionLabel();
             }
         });
 
@@ -81,10 +115,8 @@ public final class CalibrationActivity extends ComponentActivity {
         status.setText(R.string.camera_off);
         layout.addView(status);
 
-        toggle = new Button(this);
-        toggle.setTextColor(GREEN);
-        toggle.setText(R.string.camera_start);
-        toggle.setOnClickListener(view -> {
+        actions = controls(layout);
+        toggle = control(actions, R.string.camera_start, () -> {
             if (running) {
                 stopCamera(R.string.camera_off);
             } else if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -93,9 +125,42 @@ public final class CalibrationActivity extends ComponentActivity {
                 permission.launch(Manifest.permission.CAMERA);
             }
         });
-        layout.addView(toggle);
-        setContentView(layout);
+        settings = control(actions, R.string.settings, () -> setPositionEditing(true));
+
+        adjustments = controls(layout);
+        up = control(adjustments, R.string.position_up, () -> changePosition(positionSteps - 1));
+        center = control(adjustments, R.string.position_center, () -> changePosition(0));
+        down = control(adjustments, R.string.position_down, () -> changePosition(positionSteps + 1));
+        done = control(adjustments, R.string.position_done, () -> setPositionEditing(false));
+        done.setFocusableInTouchMode(true);
+        for (Button button : new Button[] {up, center, down, done}) {
+            button.setOnKeyListener((view, key, event) -> handlePositionKey(key, event));
+        }
+        adjustments.setVisibility(View.GONE);
+
+        topSpace = new View(this);
+        bottomSpace = new View(this);
+        screen.addView(topSpace, weightedHeight(TRAVEL_PERCENT));
+        screen.addView(layout, weightedHeight(100 - 2 * TRAVEL_PERCENT));
+        screen.addView(bottomSpace, weightedHeight(TRAVEL_PERCENT));
+        updatePosition();
+        setContentView(screen);
         toggle.requestFocus();
+    }
+
+    private boolean handlePositionKey(int key, KeyEvent event) {
+        int step = switch (key) {
+            case KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP -> -1;
+            case KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN -> 1;
+            default -> 0;
+        };
+        boolean select = key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_DPAD_CENTER;
+        if (step == 0 && !select) return false;
+        if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+            if (select) setPositionEditing(false);
+            else changePosition(positionSteps + step);
+        }
+        return true;
     }
 
     @Override
@@ -120,6 +185,69 @@ public final class CalibrationActivity extends ComponentActivity {
         view.setTextSize(sizeSp);
         view.setGravity(Gravity.CENTER);
         return view;
+    }
+
+    private LinearLayout controls(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER);
+        parent.addView(row, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return row;
+    }
+
+    private Button control(LinearLayout row, int label, Runnable action) {
+        Button button = new Button(this);
+        button.setTextColor(GREEN);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setOnClickListener(view -> action.run());
+        row.addView(button, new LinearLayout.LayoutParams(
+            0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        return button;
+    }
+
+    private LinearLayout.LayoutParams weightedHeight(int percent) {
+        return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, percent);
+    }
+
+    private int clampPosition(int steps) {
+        return Math.max(-MAX_POSITION_STEPS, Math.min(MAX_POSITION_STEPS, steps));
+    }
+
+    private void changePosition(int steps) {
+        int next = clampPosition(steps);
+        if (positionSteps == next) return;
+        positionSteps = next;
+        getPreferences(MODE_PRIVATE).edit().putInt(DISPLAY_POSITION, positionSteps).apply();
+        updatePosition();
+    }
+
+    private void updatePosition() {
+        int offset = positionSteps * STEP_PERCENT;
+        topSpace.setLayoutParams(weightedHeight(TRAVEL_PERCENT + offset));
+        bottomSpace.setLayoutParams(weightedHeight(TRAVEL_PERCENT - offset));
+        up.setEnabled(positionSteps > -MAX_POSITION_STEPS);
+        down.setEnabled(positionSteps < MAX_POSITION_STEPS);
+        center.setEnabled(positionSteps != 0);
+        updatePositionLabel();
+    }
+
+    private void updatePositionLabel() {
+        if (editingPosition) {
+            viewport.setText(getString(R.string.position_label, positionSteps * STEP_PERCENT));
+        } else if (viewportWidth > 0 && viewportHeight > 0) {
+            viewport.setText(getString(R.string.viewport, viewportWidth, viewportHeight));
+        }
+    }
+
+    private void setPositionEditing(boolean editing) {
+        editingPosition = editing;
+        closeSettings.setEnabled(editing);
+        actions.setVisibility(editing ? View.GONE : View.VISIBLE);
+        adjustments.setVisibility(editing ? View.VISIBLE : View.GONE);
+        updatePositionLabel();
+        if (editing) done.requestFocus();
+        else settings.requestFocus();
     }
 
     private void startCamera() {
