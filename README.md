@@ -56,4 +56,10 @@ The app sends a barcode, selected city and UI language to the backend. Images st
 
 The Pixel 7 Pro virtual camera saw two distinct EAN-13 targets in one scene. Both price labels moved as the camera changed angle and cleared when the camera turned away. Tapping a label opened sourced branch prices. The single barcode camera mode also recognized a target and opened the product. Three Android unit tests cover anchor movement, expiry, GTIN aliases and label placement. Actual Rokid optics and package tracking with the barcode turned away still need validation.
 
+## RV101 hardware probe
+
+`glasses-probe` is a separate calibration APK for the display-equipped Rokid Glasses RV101. Build it with `.\gradlew.bat :glasses-probe:assembleDebug :glasses-probe:lintDebug`. It draws five alignment marks, reports the Android viewport, and measures frame size, callback rate and first-frame delay after **Start camera test**. It closes each frame without recording or transmitting it. The frame rate measures delivered callbacks during the probe.
+
+The Pixel 7 Pro emulator verified the 480 × 398 layout, 640 × 480 frame delivery, and camera release on manual stop and when leaving the app. Build and lint checks passed. The installed RV101 firmware is still pending. On a qualified physical device, verify that the marks are readable in both lenses and the camera can sustain frames with the marks visible. Compare the center mark with a printed target at multiple distances before using camera coordinates to place product prices in the lenses.
+
 [Architecture](docs/ARCHITECTURE.md) · [Source and device research](docs/RESEARCH.md) · [Roadmap](docs/ROADMAP.md)

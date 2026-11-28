@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Market Vision RV101 Probe</string>
+    <string name="title">RV101 calibration</string>
+    <string name="viewport">Viewport %1$d × %2$d px</string>
+    <string name="camera_off">Camera off</string>
+    <string name="camera_start">Start camera test</string>
+    <string name="camera_stop">Stop camera test</string>
+    <string name="camera_waiting">Waiting for frames…</string>
+    <string name="camera_running">%1$d × %2$d · %3$.1f fps\nFirst frame %4$d ms</string>
+    <string name="camera_denied">Camera permission denied</string>
+    <string name="camera_unavailable">Camera unavailable</string>
+    <string name="camera_timed_out">No frames in 10 seconds</string>
+    <style name="ProbeTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:colorAccent">#82FFA8</item>
+    </style>
+</resources>

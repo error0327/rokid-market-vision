@@ -15,7 +15,11 @@ The display-equipped **Rokid Glasses** have dual monochrome green 480 × 398 Mic
 
 [Official SDK portal](https://developerdoc.rokid.com/sdk?lang=en) · [CXR-L, CXR-M and CXR-S guide](https://kr.rokid.com/43)
 
-Phase 2 needs the exact model, region, firmware, Hi Rokid version, and a verified authorization flow. Check the effective viewport, indicators and permissions for camera/audio, text glyphs and RTL, tap/swipe input, capture latency and reconnect. CXR-L remote JPEGs are a candidate for barcode work. Continuous capture requires qualifying CXR-M or a device-native path.
+The user-supplied packaging identifies the target as **Rokid Glasses RV101**. Rokid lists RV101 in the display-equipped Rokid Glasses family and documents native Android apps on YodaOS-Sprite (API 31). The installed firmware and regional build still need confirmation. [RV101 product page](https://tw.rokid.com/zh-TW/products/rokid-glasses) · [Rokid model list](https://global.rokid.com/pages/security-center)
+
+The first hardware test is the separate `glasses-probe` APK. It measures whether a native activity can draw marks and obtain continuous CameraX buffers on this firmware. The reported app viewport is an Android layout measurement. Optical alignment and the camera-to-eye transform require a physical target. [CameraX image analysis](https://developer.android.com/media/camera/camerax/analyze)
+
+Phase 2 needs the installed firmware, region, Hi Rokid version and a verified installation route. Check the effective viewport, indicators and permissions for camera/audio, text glyphs and RTL, tap/swipe input, capture latency and reconnect. CXR-L remote JPEGs are a candidate for barcode work. Continuous capture requires qualifying CXR-M or a device-native path.
 
 ## Israeli market data
 
