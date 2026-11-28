@@ -100,6 +100,8 @@ private enum class Page(val label: Int) {
     Prices(R.string.prices), Product(R.string.product), Compare(R.string.compare)
 }
 
+private enum class CaptureMode { Single, Live }
+
 @Composable
 private fun MarketScreen(model: MarketViewModel = viewModel()) {
     val context = LocalContext.current
@@ -109,7 +111,8 @@ private fun MarketScreen(model: MarketViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     var input by rememberSaveable { mutableStateOf("") }
     var page by rememberSaveable { mutableStateOf(Page.Prices) }
-    var capture by rememberSaveable { mutableStateOf(false) }
+    var capture by rememberSaveable { mutableStateOf<CaptureMode?>(null) }
+    var pendingCapture by rememberSaveable { mutableStateOf(CaptureMode.Single) }
     var imageBusy by remember { mutableStateOf(false) }
     var cityMenu by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableIntStateOf(0) }
@@ -122,15 +125,26 @@ private fun MarketScreen(model: MarketViewModel = viewModel()) {
         focus.clearFocus()
         input = code
         error = 0
-        capture = false
+        capture = null
         page = Page.Prices
         model.lookup(code, language)
     }
 
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        capture = allowed
-        if (!allowed) error = R.string.camera_denied
+        if (allowed) capture = pendingCapture else error = R.string.camera_denied
     }
+
+    fun openCamera(mode: CaptureMode) {
+        focus.clearFocus()
+        error = 0
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            capture = mode
+        } else {
+            pendingCapture = mode
+            cameraPermission.launch(Manifest.permission.CAMERA)
+        }
+    }
+
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
             imageBusy = true
@@ -142,7 +156,7 @@ private fun MarketScreen(model: MarketViewModel = viewModel()) {
             }
         }
     }
-    BackHandler(capture) { capture = false }
+    BackHandler(capture != null) { capture = null }
     LaunchedEffect(model) { model.loadCities() }
 
     val selected = model.result
@@ -162,7 +176,7 @@ private fun MarketScreen(model: MarketViewModel = viewModel()) {
                     Text(stringResource(R.string.market_label), color = Soft, style = MaterialTheme.typography.labelMedium)
                 }
                 Box {
-                    TextButton(onClick = { cityMenu = true }, enabled = !busy && !capture) {
+                    TextButton(onClick = { cityMenu = true }, enabled = !busy && capture == null) {
                         Text(model.city.ifEmpty { stringResource(R.string.all_areas) })
                     }
                     DropdownMenu(expanded = cityMenu, onDismissRequest = { cityMenu = false }) {
@@ -174,16 +188,28 @@ private fun MarketScreen(model: MarketViewModel = viewModel()) {
                 }
             }
 
-            if (capture) {
-                Box(Modifier.fillMaxWidth().aspectRatio(1.2f)
+            if (capture != null) {
+                val live = capture == CaptureMode.Live
+                if (live) HudLabel(stringResource(R.string.live_simulator))
+                Box(Modifier.fillMaxWidth().aspectRatio(if (live) 480f / 398f else 1.2f)
                     .clip(RoundedCornerShape(16.dp)).background(Panel)) {
-                    BarcodeCamera(onCode = ::submit, onError = {
-                        capture = false
+                    val onCameraError = {
+                        capture = null
                         error = R.string.camera_error
-                    })
-                    Reticle(Modifier.align(Alignment.Center).fillMaxWidth(.65f).height(100.dp))
+                    }
+                    if (live) {
+                        LiveProductHud(
+                            lookup = { model.lookupForHud(it, language) },
+                            onSelect = ::submit,
+                            onError = onCameraError,
+                        )
+                    } else {
+                        BarcodeCamera(onCode = ::submit, onError = onCameraError)
+                        Reticle(Modifier.align(Alignment.Center).fillMaxWidth(.65f).height(100.dp))
+                    }
                 }
-                TextButton(onClick = { capture = false }) { Text(stringResource(R.string.close_camera)) }
+                if (live) Text(stringResource(R.string.live_aim), color = Soft)
+                TextButton(onClick = { capture = null }) { Text(stringResource(R.string.close_camera)) }
             } else {
                 Hud(
                     item = if (page == Page.Compare) null else selected,
@@ -193,16 +219,11 @@ private fun MarketScreen(model: MarketViewModel = viewModel()) {
                     busy = busy,
                 )
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Button(modifier = Modifier.fillMaxWidth(), enabled = !busy,
+                    onClick = { openCamera(CaptureMode.Live) }) { Text(stringResource(R.string.live_hud)) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
-                        focus.clearFocus()
-                        error = 0
-                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                            capture = true
-                        } else {
-                            cameraPermission.launch(Manifest.permission.CAMERA)
-                        }
-                    }) { Text(stringResource(R.string.scan_camera)) }
+                    TextButton(modifier = Modifier.weight(1f), enabled = !busy,
+                        onClick = { openCamera(CaptureMode.Single) }) { Text(stringResource(R.string.scan_camera)) }
                     TextButton(modifier = Modifier.weight(1f), enabled = !busy, onClick = {
                         focus.clearFocus()
                         imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))

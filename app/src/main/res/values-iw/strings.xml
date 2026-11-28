@@ -61,4 +61,7 @@
     <string name="salt">מלח</string>
     <string name="grams">%1$s גרם</string>
     <string name="calories">%1$s קק״ל</string>
+    <string name="live_hud">תצוגת מוצרים בזמן אמת</string>
+    <string name="live_simulator">הדמיית תצוגה חיה</string>
+    <string name="live_aim">כוונו את המצלמה לברקודים הגלויים של המוצרים. הקישו על תווית לפרטים.</string>
 </resources>

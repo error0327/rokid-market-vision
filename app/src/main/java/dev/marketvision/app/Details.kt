@@ -164,12 +164,13 @@ private fun SourceLink(name: String, url: String) {
 }
 
 @Composable
-internal fun israelTime(value: String?): String {
+internal fun israelTime(value: String?, compact: Boolean = false): String {
     val locale = LocalConfiguration.current.locales[0]
     return value?.let {
         runCatching {
-            OffsetDateTime.parse(it).atZoneSameInstant(ZoneId.of("Asia/Jerusalem"))
-                .format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale))
+            val formatter = if (compact) DateTimeFormatter.ofPattern("d MMM HH:mm", locale) else
+                DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale)
+            OffsetDateTime.parse(it).atZoneSameInstant(ZoneId.of("Asia/Jerusalem")).format(formatter)
         }.getOrNull()
     } ?: stringResource(R.string.unknown)
 }

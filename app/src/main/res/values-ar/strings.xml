@@ -61,4 +61,7 @@
     <string name="salt">الملح</string>
     <string name="grams">%1$s غ</string>
     <string name="calories">%1$s سعرة حرارية</string>
+    <string name="live_hud">عرض المنتجات المباشر</string>
+    <string name="live_simulator">محاكي العرض المباشر</string>
+    <string name="live_aim">وجّه الكاميرا إلى الرموز الظاهرة على المنتجات. اضغط على التصنيف للتفاصيل.</string>
 </resources>

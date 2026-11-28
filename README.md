@@ -1,6 +1,6 @@
 # Market Vision AI
 
-An Android shopping assistant for the Israeli market. Phase 1 includes on-device barcode recognition, official branch price comparisons, Open Food Facts product details and a green HUD simulator. Add up to four products to compare their published prices.
+An Android shopping assistant for the Israeli market. Phase 1 includes on-device barcode recognition, official branch price comparisons, Open Food Facts product details and a green HUD simulator. Add up to four products to compare their published prices. **Live product HUD** overlays labels for up to two visible barcodes in the phone camera preview.
 
 ## Run the backend
 
@@ -27,7 +27,7 @@ Repeat the import commands to refresh the seven pilot branches in Tel Aviv, Jeru
 Use JDK 17 and Android SDK Platform 35. In a second terminal:
 
 ```powershell
-.\gradlew.bat :app:assembleDebug :app:lintDebug
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
 adb devices -l
 adb -s EMULATOR_SERIAL emu avd name
 adb -s EMULATOR_SERIAL shell pm list users
@@ -37,6 +37,7 @@ adb -s EMULATOR_SERIAL shell am start --user 0 -W -n dev.marketvision.app/.MainA
 
 Confirm the serial belongs to **Pixel_7_Pro** and verify user 0 before installing. The debug build defaults to the emulator host alias `10.0.2.2:8765`. Set `-PmarketApiUrl=https://your-market-api.example` for a different backend. A release build requires a configured HTTPS endpoint for lookup.
 
+- Open **Live product HUD** and aim at visible packaging barcodes. Tap a moving price label for full details. This preview needs the barcode in view and uses the phone camera.
 - Try barcode `72940754` and choose **תל אביב** (Tel Aviv) to see branch comparison and unit prices when available.
 - Try `7290000072753` or `3017620422003` for additional product lookups.
 - On Android 13 and later, use the app's language setting for English, Hebrew, Arabic or Russian. Older versions follow the system locale.
@@ -44,11 +45,15 @@ Confirm the serial belongs to **Pixel_7_Pro** and verify user 0 before installin
 
 The app sends a barcode, selected city and UI language to the backend. Images stay on the device. Check the packaging for current ingredients and allergens.
 
-## Verified on 28 November 2026
+## Phase 1 verification on 28 November 2026
 
 - Android debug and unsigned release builds passed. Debug lint reported zero errors and a Gradle upgrade advisory. Five backend tests passed.
 - On the Pixel 7 Pro emulator, the app rejected an invalid check digit, decoded an EAN-13 from a selected photo, rendered the virtual camera preview, displayed Open Food Facts ingredients and nutrition, and compared two products. English, Hebrew, Arabic and Russian rendered with the expected layout direction.
 - The live pilot offered three Tel Aviv prices for barcode `72940754`, including ₪3.40 and ₪3.60 from official Carrefour and Shufersal files. The test verified file dates, source labels, city filtering, per-litre prices and the displayed ₪0.20 difference.
 - Live barcode decoding through the camera preview and physical Rokid behaviour are unverified. The authenticated Cheapersal route needs an API key.
+
+## Live HUD verification
+
+The Pixel 7 Pro virtual camera saw two distinct EAN-13 targets in one scene. Both price labels moved as the camera changed angle and cleared when the camera turned away. Tapping a label opened sourced branch prices. The single barcode camera mode also recognized a target and opened the product. Three Android unit tests cover anchor movement, expiry, GTIN aliases and label placement. Actual Rokid optics and package tracking with the barcode turned away still need validation.
 
 [Architecture](docs/ARCHITECTURE.md) · [Source and device research](docs/RESEARCH.md) · [Roadmap](docs/ROADMAP.md)

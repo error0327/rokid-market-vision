@@ -61,4 +61,7 @@
     <string name="salt">Соль</string>
     <string name="grams">%1$s г</string>
     <string name="calories">%1$s ккал</string>
+    <string name="live_hud">Живые метки товаров</string>
+    <string name="live_simulator">СИМУЛЯТОР HUD В РЕАЛЬНОМ ВРЕМЕНИ</string>
+    <string name="live_aim">Наведите камеру на видимые штрихкоды товаров. Нажмите на плашку для подробностей.</string>
 </resources>

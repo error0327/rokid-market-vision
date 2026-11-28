@@ -2,19 +2,20 @@ package dev.marketvision.app
 
 import android.content.Context
 import android.net.Uri
-import androidx.annotation.OptIn
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.mlkit.vision.MlKitAnalyzer
+import androidx.camera.view.CameraController
+import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -51,60 +52,84 @@ suspend fun scanImage(context: Context, uri: Uri): String? = withContext(Dispatc
     }
 }
 
-@OptIn(ExperimentalGetImage::class)
 @Composable
 fun BarcodeCamera(onCode: (String) -> Unit, onError: () -> Unit) {
+    var delivered by remember { mutableStateOf(false) }
+    BarcodePreview(onError = onError) { detections ->
+        if (!delivered) detections.distinctBy { it.key }.singleOrNull()?.let {
+            delivered = true
+            onCode(it.code)
+        }
+    }
+}
+
+@Composable
+internal fun BarcodePreview(onError: () -> Unit, onFrame: (List<BarcodeAnchor>) -> Unit) {
     val owner = LocalLifecycleOwner.current
     val context = LocalContext.current
-    val latestCode by rememberUpdatedState(onCode)
+    val latestFrame by rememberUpdatedState(onFrame)
     val latestError by rememberUpdatedState(onError)
-    val previewView = remember(context) {
+    val preview = remember(context) {
         PreviewView(context).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             clipToOutline = true
         }
     }
-    AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-    DisposableEffect(owner, previewView) {
+
+    AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+    DisposableEffect(owner, preview) {
         val main = ContextCompat.getMainExecutor(context)
-        val future = ProcessCameraProvider.getInstance(context)
         val scanner = retailScanner()
-        val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
-        val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
-        var provider: ProcessCameraProvider? = null
+        val controller = LifecycleCameraController(context)
         var closed = false
-        var delivered = false
-        analysis.setAnalyzer(main) { proxy ->
-            val image = proxy.image
-            if (closed || delivered || image == null) {
-                proxy.close()
-            } else {
-                scanner.process(InputImage.fromMediaImage(image, proxy.imageInfo.rotationDegrees))
-                    .addOnCompleteListener(main) { task ->
-                        proxy.close()
-                        if (!closed && !delivered && task.isSuccessful) {
-                            uniqueRetailCode(task.result)?.let {
-                                delivered = true
-                                latestCode(it)
-                            }
+        try {
+            controller.cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
+            controller.setEnabledUseCases(CameraController.IMAGE_ANALYSIS)
+            controller.setImageAnalysisBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            controller.setImageAnalysisAnalyzer(
+                main,
+                MlKitAnalyzer(listOf(scanner), ImageAnalysis.COORDINATE_SYSTEM_VIEW_REFERENCED, main) { result ->
+                    if (!closed && preview.width > 0 && preview.height > 0) {
+                        val detections = result.getValue(scanner).orEmpty().mapNotNull { code ->
+                            val value = code.rawValue?.takeIf(::retailBarcode) ?: return@mapNotNull null
+                            val box = code.boundingBox ?: return@mapNotNull null
+                            // CameraX maps these pixels to PreviewView after rotation and cropping.
+                            if (box.exactCenterX() !in 0f..preview.width.toFloat() ||
+                                box.exactCenterY() !in 0f..preview.height.toFloat()
+                            ) return@mapNotNull null
+                            val bounds = AnchorBounds(
+                                box.left.toFloat().div(preview.width).coerceIn(0f, 1f),
+                                box.top.toFloat().div(preview.height).coerceIn(0f, 1f),
+                                box.right.toFloat().div(preview.width).coerceIn(0f, 1f),
+                                box.bottom.toFloat().div(preview.height).coerceIn(0f, 1f),
+                            )
+                            BarcodeAnchor(value, bounds).takeIf { bounds.area > 0f }
                         }
+                        latestFrame(detections)
                     }
-            }
-        }
-        future.addListener({
-            if (!closed) {
-                try {
-                    provider = future.get()
-                    provider?.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-                } catch (_: Exception) {
-                    latestError()
+                },
+            )
+            preview.controller = controller
+            controller.bindToLifecycle(owner)
+            val initialized = controller.initializationFuture
+            initialized.addListener({
+                if (!closed) {
+                    try {
+                        initialized.get()
+                        if (!controller.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) latestError()
+                    } catch (_: Exception) {
+                        latestError()
+                    }
                 }
-            }
-        }, main)
+            }, main)
+        } catch (_: Exception) {
+            main.execute { if (!closed) latestError() }
+        }
         onDispose {
             closed = true
-            analysis.clearAnalyzer()
-            provider?.unbind(preview, analysis)
+            controller.clearImageAnalysisAnalyzer()
+            preview.controller = null
+            controller.unbind()
             scanner.close()
         }
     }

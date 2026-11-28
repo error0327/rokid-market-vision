@@ -63,4 +63,7 @@
     <string name="salt">Salt</string>
     <string name="grams">%1$s g</string>
     <string name="calories">%1$s kcal</string>
+    <string name="live_hud">Live product HUD</string>
+    <string name="live_simulator">LIVE HUD SIMULATOR</string>
+    <string name="live_aim">Point the camera at visible product barcodes. Tap a label for details.</string>
 </resources>

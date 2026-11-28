@@ -56,6 +56,19 @@ class MarketViewModel : ViewModel() {
         }
     }
 
+    suspend fun lookupForHud(code: String, language: String): Result {
+        val area = city
+        return withContext(Dispatchers.IO) {
+            val market = attempt { api.prices(code, area) }
+            val facts = if (market != null && market.offers.none { it.name != null }) {
+                attempt { api.product(code, language) to true }
+            } else {
+                null
+            }
+            Result(code, facts?.first, market, facts == null)
+        }
+    }
+
     fun togglePin(item: Result) {
         if (pinned.any { sameCode(it.code, item.code) }) {
             pinned = pinned.filterNot { sameCode(it.code, item.code) }

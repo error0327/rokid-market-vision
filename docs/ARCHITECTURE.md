@@ -20,6 +20,14 @@ CameraX limits analysis to the camera view and passes frames to a bundled ML Kit
 
 The app has no location or microphone permission. It sends GTIN, selected city and product lookup language to the backend. It releases captured frames after local processing and does not upload photos. Debug HTTP is scoped to the emulator host alias. A hosted API needs HTTPS, access controls, request quotas and suitable provider contact configuration before enabling a paid key.
 
+## Live product HUD
+
+The phone prototype uses CameraX's `MlKitAnalyzer` with view-referenced coordinates. Positions are normalized to the visible preview after rotation and crop. A short-lived track is keyed by normalized GTIN and follows the decoded barcode. Two distinct products can appear at once. The HUD keeps text inside its 480 × 398 aspect ratio and connects displaced labels to their barcode bounds. Nearby duplicate barcodes with the same GTIN share a label.
+
+Market lookups run separately from camera analysis. A live session keeps at most two requests in flight and a 32-entry cache with short expiry. Labels show a regular price only when the backend reports a recent publication. Tapping a label opens the full product and price details. The app uploads neither camera frames nor bounding boxes.
+
+These positions describe a camera image. In-lens registration requires a separate camera-to-display transform calibrated on hardware. A package tracker would extend tracking when its barcode is turned away. [CameraX ML Kit Analyzer](https://developer.android.com/media/camera/camerax/mlkitanalyzer) · [Rokid SDK guide](https://kr.rokid.com/43)
+
 ## API and storage
 
 | Endpoint | Result |
