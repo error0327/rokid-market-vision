@@ -12,8 +12,10 @@ import java.util.List;
 import java.util.concurrent.Executor;
 
 final class BarcodeProbeAnalyzer implements AutoCloseable {
+    record Observation(String code, HudCalibration.Point point) {}
+
     interface ResultListener {
-        void onResult(boolean success, String confirmedCode);
+        void onResult(boolean success, Observation confirmed);
     }
 
     private final BarcodeScanner scanner = BarcodeScanning.getClient(
@@ -32,8 +34,12 @@ final class BarcodeProbeAnalyzer implements AutoCloseable {
             return;
         }
         processing = true;
+        int rotation = frame.getImageInfo().getRotationDegrees();
+        boolean sideways = rotation == 90 || rotation == 270;
+        int width = sideways ? frame.getHeight() : frame.getWidth();
+        int height = sideways ? frame.getWidth() : frame.getHeight();
         try {
-            scanner.process(InputImage.fromMediaImage(image, frame.getImageInfo().getRotationDegrees()))
+            scanner.process(InputImage.fromMediaImage(image, rotation))
                 .addOnCompleteListener(completionExecutor, task -> {
                     releaseFrame(frame);
                     if (closed) return;
@@ -42,8 +48,9 @@ final class BarcodeProbeAnalyzer implements AutoCloseable {
                         listener.onResult(false, null);
                         return;
                     }
-                    String code = uniqueCode(task.getResult());
-                    String confirmed = code != null && code.equals(previousCode) ? code : null;
+                    Observation observed = uniqueObservation(task.getResult(), width, height);
+                    String code = observed == null ? null : observed.code();
+                    Observation confirmed = code != null && code.equals(previousCode) ? observed : null;
                     previousCode = code;
                     listener.onResult(true, confirmed);
                 });
@@ -53,15 +60,24 @@ final class BarcodeProbeAnalyzer implements AutoCloseable {
         }
     }
 
-    private String uniqueCode(List<Barcode> detected) {
+    private Observation uniqueObservation(List<Barcode> detected, int width, int height) {
         String code = null;
+        HudCalibration.Point point = null;
+        boolean multiple = false;
         for (Barcode item : detected) {
             String candidate = item.getRawValue();
             if (candidate == null || candidate.isEmpty()) continue;
-            if (code != null && !code.equals(candidate)) return null;
+            if (code != null) {
+                if (!code.equals(candidate)) return null;
+                multiple = true;
+            }
             code = candidate;
+            var box = item.getBoundingBox();
+            if (box != null) {
+                point = new HudCalibration.Point(box.exactCenterX() / width, box.exactCenterY() / height);
+            }
         }
-        return code;
+        return code == null ? null : new Observation(code, multiple ? null : point);
     }
 
     private void releaseFrame(ImageProxy frame) {

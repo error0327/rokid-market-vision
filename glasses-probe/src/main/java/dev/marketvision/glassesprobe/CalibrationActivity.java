@@ -15,6 +15,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.activity.ComponentActivity;
@@ -49,6 +50,11 @@ public final class CalibrationActivity extends ComponentActivity {
     private View topSpace;
     private View bottomSpace;
     private LinearLayout actions;
+    private LinearLayout followActions;
+    private Button follow;
+    private Button align;
+    private CalibrationMarks marks;
+    private LensTracking lensTracking;
     private LinearLayout adjustments;
     private Button settings;
     private Button up;
@@ -65,7 +71,7 @@ public final class CalibrationActivity extends ComponentActivity {
             setPositionEditing(false);
         }
     };
-    private enum CameraMode { OFF, FRAMES, BARCODE }
+    private enum CameraMode { OFF, FRAMES, BARCODE, FOLLOW }
 
     private CameraMode mode = CameraMode.OFF;
     private CameraMode pendingMode = CameraMode.FRAMES;
@@ -115,7 +121,8 @@ public final class CalibrationActivity extends ComponentActivity {
             }
         });
 
-        layout.addView(new CalibrationMarks(), new LinearLayout.LayoutParams(
+        marks = new CalibrationMarks();
+        layout.addView(marks, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         status = text(14);
@@ -128,6 +135,10 @@ public final class CalibrationActivity extends ComponentActivity {
         toggle = control(actions, R.string.camera_start, () -> toggleCamera(CameraMode.FRAMES, requestPermission));
         scan = control(actions, R.string.scan_start, () -> toggleCamera(CameraMode.BARCODE, requestPermission));
         settings = control(actions, R.string.settings, () -> setPositionEditing(true));
+
+        followActions = controls(layout);
+        follow = control(followActions, R.string.follow_start, () -> toggleCamera(CameraMode.FOLLOW, requestPermission));
+        align = control(followActions, R.string.follow_calibrate, () -> lensTracking.handleAction());
 
         adjustments = controls(layout);
         up = control(adjustments, R.string.position_up, () -> changePosition(positionSteps - 1));
@@ -145,8 +156,14 @@ public final class CalibrationActivity extends ComponentActivity {
         screen.addView(topSpace, weightedHeight(TRAVEL_PERCENT));
         screen.addView(layout, weightedHeight(100 - 2 * TRAVEL_PERCENT));
         screen.addView(bottomSpace, weightedHeight(TRAVEL_PERCENT));
+        FrameLayout root = new FrameLayout(this);
+        root.addView(screen, new FrameLayout.LayoutParams(-1, -1));
+        LensHudView overlay = new LensHudView(this);
+        root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        lensTracking = new LensTracking(overlay, align, status, getPreferences(MODE_PRIVATE), mainHandler);
         updatePosition();
-        setContentView(screen);
+        updateCameraControls();
+        setContentView(root);
         toggle.requestFocus();
     }
 
@@ -245,8 +262,7 @@ public final class CalibrationActivity extends ComponentActivity {
     private void setPositionEditing(boolean editing) {
         editingPosition = editing;
         closeSettings.setEnabled(editing);
-        actions.setVisibility(editing ? View.GONE : View.VISIBLE);
-        adjustments.setVisibility(editing ? View.VISIBLE : View.GONE);
+        updateCameraControls();
         updatePositionLabel();
         if (editing) done.requestFocus();
         else settings.requestFocus();
@@ -274,7 +290,9 @@ public final class CalibrationActivity extends ComponentActivity {
         firstReadDelay = -1;
         firstBarcode = null;
         frames = 0;
+        align.setEnabled(false);
         updateCameraControls();
+        if (mode == CameraMode.FOLLOW) follow.requestFocus();
         status.setText(R.string.camera_waiting);
 
         var main = ContextCompat.getMainExecutor(this);
@@ -286,7 +304,9 @@ public final class CalibrationActivity extends ComponentActivity {
                 analysis = new ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build();
-                if (mode == CameraMode.BARCODE) barcodeAnalyzer = new BarcodeProbeAnalyzer();
+                if (mode == CameraMode.BARCODE || mode == CameraMode.FOLLOW) {
+                    barcodeAnalyzer = new BarcodeProbeAnalyzer();
+                }
                 analysis.setAnalyzer(main, frame -> inspectFrame(token, frame, main));
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, analysis);
             } catch (InterruptedException error) {
@@ -313,24 +333,32 @@ public final class CalibrationActivity extends ComponentActivity {
             firstFrameDelay = now - startedAt;
             sampleStart = now;
             if (mode == CameraMode.BARCODE) status.setText(R.string.scan_aim);
-            mainHandler.postDelayed(() -> reportRate(token), 1_000);
+            if (mode != CameraMode.FOLLOW) mainHandler.postDelayed(() -> reportRate(token), 1_000);
         }
 
         if (barcodeAnalyzer == null) {
             frames++;
             frame.close();
         } else {
-            barcodeAnalyzer.analyze(frame, completionExecutor, (success, code) -> {
+            int width = frameWidth;
+            int height = frameHeight;
+            int rotation = frame.getImageInfo().getRotationDegrees();
+            barcodeAnalyzer.analyze(frame, completionExecutor, (success, observation) -> {
                 if (token != session) return;
                 if (!success) {
                     stopCamera(R.string.scan_error);
                     return;
                 }
-                frames++;
-                if (code != null && firstBarcode == null) {
-                    firstBarcode = code;
-                    firstReadDelay = SystemClock.elapsedRealtime() - startedAt - firstFrameDelay;
-                    status.setText(getString(R.string.scan_result, firstBarcode, firstReadDelay));
+                if (mode == CameraMode.FOLLOW) {
+                    lensTracking.observe(new HudCalibration.Geometry(
+                        width, height, rotation, viewportWidth, viewportHeight), observation);
+                } else {
+                    frames++;
+                    if (observation != null && firstBarcode == null) {
+                        firstBarcode = observation.code();
+                        firstReadDelay = SystemClock.elapsedRealtime() - startedAt - firstFrameDelay;
+                        status.setText(getString(R.string.scan_result, firstBarcode, firstReadDelay));
+                    }
                 }
             });
         }
@@ -353,6 +381,13 @@ public final class CalibrationActivity extends ComponentActivity {
     }
 
     private void updateCameraControls() {
+        boolean following = mode == CameraMode.FOLLOW;
+        actions.setVisibility(editingPosition || following ? View.GONE : View.VISIBLE);
+        followActions.setVisibility(!editingPosition && (following || mode == CameraMode.OFF) ? View.VISIBLE : View.GONE);
+        adjustments.setVisibility(editingPosition ? View.VISIBLE : View.GONE);
+        marks.setVisibility(following ? View.INVISIBLE : View.VISIBLE);
+        align.setVisibility(following ? View.VISIBLE : View.GONE);
+        follow.setText(following ? R.string.follow_stop : R.string.follow_start);
         toggle.setEnabled(mode != CameraMode.BARCODE);
         toggle.setText(mode == CameraMode.FRAMES ? R.string.camera_stop : R.string.camera_start);
         scan.setEnabled(mode != CameraMode.FRAMES);
@@ -362,6 +397,7 @@ public final class CalibrationActivity extends ComponentActivity {
     private void stopCamera(int message) {
         ++session;
         mainHandler.removeCallbacksAndMessages(null);
+        lensTracking.stop();
         mode = CameraMode.OFF;
         if (analysis != null) {
             analysis.clearAnalyzer();

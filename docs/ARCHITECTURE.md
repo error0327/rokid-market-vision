@@ -26,7 +26,7 @@ The phone prototype uses CameraX's `MlKitAnalyzer` with view-referenced coordina
 
 Market lookups run separately from camera analysis. A live session keeps at most two requests in flight and a 32-entry cache with short expiry. Labels show a regular price only when the backend reports a recent publication. Tapping a label opens the full product and price details. The app uploads neither camera frames nor bounding boxes.
 
-These positions describe a camera image. In-lens registration requires a separate camera-to-display transform calibrated on hardware. A package tracker would extend tracking when its barcode is turned away. [CameraX ML Kit Analyzer](https://developer.android.com/media/camera/camerax/mlkitanalyzer) · [Rokid SDK guide](https://kr.rokid.com/43)
+The native RV101 probe maps a single unambiguous barcode center from ML Kit's rotation-adjusted image coordinates to the full Android viewport. Three guided alignments fit a 2D affine transform at the wearer's chosen distance. The transform is saved with the frame size, rotation and viewport dimensions. Each confirmed decode updates the marker with light smoothing, and the marker expires 400 ms after the last confirmed position. The panel's saved vertical offset is independent of optical calibration. The offline probe displays the decoded number and requires the barcode to remain visible. Physical tests will measure parallax and alignment error before using the transform for prices. [CameraX ML Kit Analyzer reference](https://developer.android.com/reference/kotlin/androidx/camera/mlkit/vision/MlKitAnalyzer) · [Rokid SDK guide](https://kr.rokid.com/43)
 
 ## API and storage
 

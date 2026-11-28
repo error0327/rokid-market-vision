@@ -14,6 +14,15 @@
     <string name="scan_result">Code %1$s · first read %2$d ms</string>
     <string name="scan_running">%1$s\n%2$d × %3$d · %4$.1f analyzed/s</string>
     <string name="scan_error">Barcode analysis failed. Try again.</string>
+    <string name="follow_start">Follow label</string>
+    <string name="follow_stop">Stop following</string>
+    <string name="follow_calibrate">Recalibrate</string>
+    <string name="follow_set_point">Set point</string>
+    <string name="follow_guide">Align barcode center with cross %1$d/%2$d\nKeep the same barcode and distance</string>
+    <string name="follow_tracking">Following barcode</string>
+    <string name="follow_outside">Barcode outside HUD</string>
+    <string name="follow_move">Move the barcode to the new cross</string>
+    <string name="follow_retry_calibration">Use three different points. Start at cross 1.</string>
     <string name="camera_off">Camera off</string>
     <string name="camera_start">Start camera test</string>
     <string name="camera_stop">Stop camera test</string>
