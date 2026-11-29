@@ -28,6 +28,9 @@ final class WearableClient {
 
     record Pairing(String code, String token, int expiresIn) {}
     record NameMatch(String code, String name) {}
+    record Rating(double value, double outOf, int count) {}
+    record WebFacts(String name, String description, String source, String url, Rating rating) {}
+    record Research(String status, WebFacts facts) {}
     record Offer(String name, String price, String chain, String branch, String source, String publishedAt,
                  String updatedAt, String freshness, Map<String, String> units, String promotion) {}
     record Product(String name, String ingredients, List<String> allergens, List<String> traces,
@@ -65,6 +68,20 @@ final class WearableClient {
             }
         }
         return result;
+    }
+
+    Research research(String token, String title) throws IOException, JSONException {
+        JSONObject response = request("POST", "/research", token, new JSONObject().put("title", title));
+        JSONObject product = response.optJSONObject("product");
+        WebFacts facts = null;
+        if (product != null) {
+            JSONObject rating = product.optJSONObject("rating");
+            Rating score = rating == null ? null : new Rating(rating.getDouble("value"),
+                rating.getDouble("out_of"), rating.getInt("count"));
+            facts = new WebFacts(product.getString("name"), product.getString("description"),
+                product.getString("source"), product.getString("url"), score);
+        }
+        return new Research(response.getString("status"), facts);
     }
 
     Lookup lookup(String token, String code, boolean details) throws IOException, JSONException {

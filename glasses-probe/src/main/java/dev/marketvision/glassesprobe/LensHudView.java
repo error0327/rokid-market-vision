@@ -27,7 +27,7 @@ final class LensHudView extends View {
     private HudCalibration.Point anchor;
     private List<Tag> tags = List.of();
 
-    record Tag(HudCalibration.Point point, String label) {}
+    record Tag(HudCalibration.Point point, String label, PackageRegions.Box box) {}
 
     LensHudView(Context context) {
         super(context);
@@ -40,7 +40,7 @@ final class LensHudView extends View {
 
     void show(HudCalibration.Point point, String text) {
         if (point != null && text != null) {
-            showLabels(List.of(new Tag(point, text)));
+            showLabels(List.of(new Tag(point, text, null)));
             return;
         }
         if (Objects.equals(anchor, point) && tags.isEmpty()) return;
@@ -81,12 +81,30 @@ final class LensHudView extends View {
         }
 
         RectF previous = null;
-        for (Tag tag : tags) previous = drawTag(canvas, tag, previous);
+        for (Tag tag : tags) {
+            if (tag.box() != null) drawCorners(canvas, tag.box());
+            previous = drawTag(canvas, tag, previous);
+        }
+    }
+
+    private void drawCorners(Canvas canvas, PackageRegions.Box box) {
+        float left = (float) box.left() * getWidth();
+        float top = (float) box.top() * getHeight();
+        float right = (float) box.right() * getWidth();
+        float bottom = (float) box.bottom() * getHeight();
+        float arm = Math.min(14 * density, Math.min(right - left, bottom - top) / 3);
+        paint.setColor(GREEN);
+        canvas.drawLines(new float[] {
+            left, top, left + arm, top, left, top, left, top + arm,
+            right, top, right - arm, top, right, top, right, top + arm,
+            left, bottom, left + arm, bottom, left, bottom, left, bottom - arm,
+            right, bottom, right - arm, bottom, right, bottom, right, bottom - arm
+        }, paint);
     }
 
     private RectF drawTag(Canvas canvas, Tag tag, RectF previous) {
         float x = (float) tag.point().x() * getWidth();
-        float y = (float) tag.point().y() * getHeight();
+        float y = (float) (tag.box() == null ? tag.point().y() : tag.box().top()) * getHeight();
         float margin = 4 * density;
         float pad = 7 * density;
         float reach = 12 * density;
@@ -96,7 +114,7 @@ final class LensHudView extends View {
             int width = Math.max(1, Math.min(limit, (int) Math.ceil(Layout.getDesiredWidth(label, textPaint))));
             return StaticLayout.Builder.obtain(label, 0, label.length(), textPaint, width)
                 .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR).setEllipsize(TextUtils.TruncateAt.END)
-                .setMaxLines(2).setIncludePad(false).build();
+                .setMaxLines(3).setIncludePad(false).build();
         });
         float width = layout.getWidth() + 2 * pad;
         float height = layout.getHeight() + 2 * pad;

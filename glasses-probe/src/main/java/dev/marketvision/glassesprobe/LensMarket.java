@@ -20,8 +20,30 @@ final class LensMarket {
     private static final long RETRY_MS = 7_000;
 
     private record Entry(WearableClient.Lookup result, long expires) {}
-    private record NameEntry(WearableClient.NameMatch match, long expires) {}
-    record NamedProduct(String code, String name, HudCalibration.Point point) {}
+    private record NameEntry(WearableClient.NameMatch match, boolean available, long expires) {}
+    private record WebEntry(WearableClient.Research result, long expires) {}
+    record SceneCard(PackageRegions.Region region, String code, String name, int status,
+                     WearableClient.WebFacts web) {
+        String label(Context context) {
+            String title = region.title();
+            String message = web == null ? context.getString(status) : webLine(context);
+            return title.isBlank() ? message : title + "\n" + message;
+        }
+
+        String webLine(Context context) {
+            if (web == null) return "";
+            var rating = web.rating();
+            if (rating == null) return context.getString(R.string.scene_web_result, web.source());
+            return context.getString(R.string.scene_web_rating, rating.value(), rating.outOf(), web.source());
+        }
+
+        String webDetails(Context context) {
+            if (web == null) return "";
+            String summary = web.name() + "\n" + webLine(context);
+            if (!web.description().isBlank()) summary += "\n" + web.description();
+            return summary + "\n" + web.url();
+        }
+    }
 
     private final Context context;
     private final WearableSession session;
@@ -29,6 +51,15 @@ final class LensMarket {
     private final Map<String, Entry> cache = new LinkedHashMap<>();
     private final Set<String> pending = new HashSet<>();
     private final Map<String, NameEntry> names = new LinkedHashMap<>();
+    private final Map<String, WebEntry> web = new LinkedHashMap<>();
+    private final Set<String> webPending = new HashSet<>();
+    private Set<String> previousTitles = Set.of();
+    private boolean webEnabled;
+    private boolean webUnconfigured;
+    private int webGeneration;
+    private List<PackageRegions.Region> latestRegions = List.of();
+    private Consumer<List<SceneCard>> sceneListener;
+    private long latestRegionsAt;
     private boolean identifying;
     private final NumberFormat money;
     private final BidiFormatter bidi;
@@ -56,21 +87,25 @@ final class LensMarket {
         }
         WearableClient.Offer offer = saved.result().recentOffer();
         if (offer == null) {
-            String name = saved.result().offers().stream().map(WearableClient.Offer::name)
-                .filter(value -> value != null && !value.isBlank()).findFirst().orElse(knownName);
-            return context.getString(R.string.market_no_fresh, name == null ? code : name);
+            String name = productName(saved.result());
+            return context.getString(R.string.market_no_fresh, name.equals(code) && knownName != null ? knownName : name);
         }
         String name = offer.name() == null ? code : offer.name();
         return context.getString(R.string.market_tag, bidi.unicodeWrap(format(offer.price())), bidi.unicodeWrap(name));
     }
 
-    void identify(List<PackageTextAnalyzer.Reading> readings, Consumer<List<NamedProduct>> result) {
+    void identify(List<PackageRegions.Region> regions, Consumer<List<SceneCard>> result) {
         long now = SystemClock.elapsedRealtime();
         names.values().removeIf(entry -> entry.expires() <= now);
-        result.accept(knownProducts(readings));
-        if (identifying || readings.isEmpty()) return;
-        List<String> unknown = readings.stream().map(PackageTextAnalyzer.Reading::text)
-            .distinct().filter(text -> !names.containsKey(text)).collect(java.util.stream.Collectors.toList());
+        web.values().removeIf(entry -> entry.expires() <= now);
+        latestRegions = regions;
+        latestRegionsAt = now;
+        sceneListener = result;
+        maybeResearch(regions);
+        notifyScene();
+        if (identifying || !session.isPaired()) return;
+        List<String> unknown = regions.stream().flatMap(region -> region.queries().stream())
+            .distinct().filter(text -> !names.containsKey(text)).limit(8).collect(java.util.stream.Collectors.toList());
         if (unknown.isEmpty()) return;
         identifying = true;
         int requestGeneration = generation;
@@ -80,23 +115,83 @@ final class LensMarket {
             long completed = SystemClock.elapsedRealtime();
             for (String text : unknown) {
                 if (names.size() >= 64) names.remove(names.keySet().iterator().next());
-                names.put(text, new NameEntry(found.get(text), completed + 15_000));
+                names.put(text, new NameEntry(found == null ? null : found.get(text), found != null,
+                    completed + (found == null ? RETRY_MS : 20_000)));
             }
-            if (completed - now <= 750) result.accept(knownProducts(readings));
+            notifyScene();
             redraw.run();
         });
     }
 
-    private List<NamedProduct> knownProducts(List<PackageTextAnalyzer.Reading> readings) {
-        List<NamedProduct> products = new ArrayList<>();
-        Set<String> found = new HashSet<>();
-        for (var reading : readings) {
-            NameEntry entry = names.get(reading.text());
-            if (entry == null || entry.match() == null) continue;
-            var match = entry.match();
-            if (found.add(match.code())) products.add(new NamedProduct(match.code(), match.name(), reading.center()));
+    void setWebEnabled(boolean enabled) {
+        webEnabled = enabled;
+        webGeneration++;
+        web.clear();
+        webPending.clear();
+        previousTitles = Set.of();
+        webUnconfigured = false;
+        notifyScene();
+    }
+
+    private void notifyScene() {
+        if (sceneListener != null && SystemClock.elapsedRealtime() - latestRegionsAt <= 1_100) {
+            sceneListener.accept(sceneCards(latestRegions));
         }
-        return products;
+    }
+
+    private void maybeResearch(List<PackageRegions.Region> regions) {
+        if (!webEnabled || webUnconfigured || !session.isPaired()) return;
+        Set<String> seen = new HashSet<>();
+        for (var region : regions) {
+            String title = region.title();
+            if (title.length() < 7 || !title.contains(" ")) continue;
+            seen.add(title);
+            if (previousTitles.contains(title) && webPending.size() < 2
+                    && !web.containsKey(title) && webPending.add(title)) {
+                requestResearch(title);
+            }
+        }
+        previousTitles = seen;
+    }
+
+    private void requestResearch(String title) {
+        int requestGeneration = webGeneration;
+        session.research(title, reply -> {
+            if (requestGeneration != webGeneration) return;
+            webPending.remove(title);
+            if (reply != null && "unconfigured".equals(reply.status())) webUnconfigured = true;
+            long lifetime = reply == null || "unavailable".equals(reply.status()) ? 15_000 : 180_000;
+            if (web.size() >= CACHE_LIMIT) web.remove(web.keySet().iterator().next());
+            web.put(title, new WebEntry(reply, SystemClock.elapsedRealtime() + lifetime));
+            notifyScene();
+        });
+    }
+
+    private List<SceneCard> sceneCards(List<PackageRegions.Region> regions) {
+        return regions.stream().map(region -> {
+            if (region.queries().isEmpty()) return new SceneCard(region, null, null, R.string.scene_reading, null);
+            if (!session.isPaired()) return new SceneCard(region, null, null, R.string.scene_pair_prices, null);
+            WebEntry webEntry = web.get(region.title());
+            var foundWeb = webEntry == null ? null : webEntry.result();
+            var facts = foundWeb == null ? null : foundWeb.facts();
+            List<NameEntry> resolved = region.queries().stream().map(names::get)
+                .filter(entry -> entry != null).collect(java.util.stream.Collectors.toList());
+            List<WearableClient.NameMatch> matched = resolved.stream().map(NameEntry::match)
+                .filter(match -> match != null).collect(java.util.stream.Collectors.toList());
+            if (!matched.isEmpty() && matched.stream().map(WearableClient.NameMatch::code).distinct().count() == 1) {
+                var match = matched.get(0);
+                return new SceneCard(region, match.code(), match.name(), R.string.scene_catalog, facts);
+            }
+            int state = resolved.size() < region.queries().size() ? R.string.scene_catalog
+                : resolved.stream().anyMatch(entry -> !entry.available())
+                    ? R.string.scene_search_unavailable : R.string.scene_unmatched;
+            if (webPending.contains(region.title())) state = R.string.scene_web_searching;
+            else if (state == R.string.scene_unmatched && webUnconfigured) state = R.string.scene_web_unconfigured;
+            else if (webEntry != null && (foundWeb == null || "unavailable".equals(foundWeb.status()))) {
+                state = R.string.scene_web_unavailable;
+            }
+            return new SceneCard(region, null, null, state, facts);
+        }).collect(java.util.stream.Collectors.toList());
     }
 
     void details(List<String> codes, Consumer<String> result) {
@@ -137,11 +232,16 @@ final class LensMarket {
         cache.clear();
         names.clear();
         identifying = false;
+        webGeneration++;
+        webPending.clear();
+        previousTitles = Set.of();
+        sceneListener = null;
+        latestRegions = List.of();
     }
 
     private void request(String code) {
         int requestGeneration = generation;
-        session.lookup(code, false, found -> {
+        session.lookup(code, true, found -> {
             if (requestGeneration != generation) return;
             pending.remove(code);
             long lifetime = found != null && found.available() ? SUCCESS_TTL_MS : RETRY_MS;

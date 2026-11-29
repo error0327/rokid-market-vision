@@ -11,6 +11,7 @@ from backend.catalog import PackageNames, identify
 from backend.domain import barcode
 from backend.geography import Near, distance, stations
 from backend.providers import cache_window, cheapersal, food_facts
+from backend.research import ResearchQuery, research
 from backend.store import MarketStore
 from backend.vision import analyze, image_request
 from backend.wearable import PairClaim, ShoppingContext, WearableStore, credential
@@ -130,6 +131,12 @@ def revoke_session(authorization: str | None = Header(None)):
 def identify_packages(package: PackageNames, authorization: str | None = Header(None)):
     WearableStore(market).context(credential(authorization))
     return {"matches": identify(market, package.names)}
+
+
+@app.post("/v1/wearable/research")
+def research_package(package: ResearchQuery, authorization: str | None = Header(None)):
+    WearableStore(market).context(credential(authorization))
+    return research(package.title)
 
 
 @app.get("/v1/wearable/lookup/{code}")

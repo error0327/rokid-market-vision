@@ -15,8 +15,8 @@ android {
         applicationId 'dev.marketvision.glassesprobe'
         minSdk 31
         targetSdk 35
-        versionCode 9
-        versionName '0.7.0'
+        versionCode 10
+        versionName '0.8.0'
         buildConfigField 'String', 'API_URL', groovy.json.JsonOutput.toJson(endpoint)
     }
     buildTypes {
@@ -40,5 +40,6 @@ dependencies {
     implementation 'androidx.camera:camera-lifecycle:1.4.2'
     implementation 'com.google.mlkit:barcode-scanning:17.3.0'
     implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'com.google.mlkit:object-detection:17.0.2'
     testImplementation 'junit:junit:4.13.2'
 }

@@ -34,6 +34,10 @@ The native RV101 app starts its live view when the app opens with camera permiss
 
 The glasses analyze camera images locally. Periodic Latin-script OCR supplies bounded candidate names to an authenticated catalog endpoint. It resolves only a full normalized retailer name that identifies a unique verified GTIN. The returned barcode feeds the existing provenance-aware market lookup and comparison. Location of each card remains local. [ML Kit text recognition](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)
 
+Each camera sample can supply generic object bounds and text lines. The glasses group nearby lines into up to two independently displayed items. Text regions provide a fallback while the downloadable object detector is unavailable. The glasses render provisional boxes before catalog results and maintain each item's bounds through short read gaps. A catalog miss keeps the observed text visible, with prices reserved for verified GTINs. [ML Kit object detection](https://developers.google.com/ml-kit/vision/object-detection/android)
+
+With the wearer's web-search opt-in and a server key, a package title observed on consecutive samples can request external research. Requests contain only text. The server accepts an exact normalized name from structured `Product` data and returns its source URL, description, and any valid publisher aggregate rating. Regular price lookup still uses branch source records. [Brave Web Search API](https://api-dashboard.search.brave.com/app/documentation/web-search)
+
 The comparison button keeps the last detected pair available for five seconds through brief recognition gaps. The cards expire independently, and a newly detected different product clears or replaces the comparison pair.
 
 The phone claims a short-lived code displayed in the lenses. The backend stores hashes of separate phone and glasses session credentials. The phone credential controls area, language and revocation. The glasses credential authorizes wearable lookups. Both apps connect to the same backend. The RV101 needs Wi‑Fi or an internet-connected hotspot for prices. No phone background gateway or camera upload is required. The wearable moves labels from local detections, queries at most two label lookups concurrently and caches results briefly. It falls back to the barcode when unpaired and labels missing, unavailable or nonrecent prices explicitly. Push-to-talk uses the Android on-device recognizer and a local speech voice when available.
@@ -55,6 +59,7 @@ Rokid's temporary hotspot carries the APK during installation. The launched app 
 | `POST /v1/basket/quote` | Fresh regular-price branch totals, with missing items identified |
 | `POST /v1/wearable/pairings`, `POST /v1/wearable/claim` | One-time companion pairing |
 | `POST /v1/wearable/identify` | Unambiguous match of a recognized package name to a verified GTIN in official retailer files |
+| `POST /v1/wearable/research` | Optional source-linked product description and published aggregate rating for an exact product name |
 | `GET /v1/wearable/lookup/{barcode}` | Session-scoped price and optional product facts for the glasses |
 | `POST /v1/packaging/analyze` | Optional authenticated, consented OCR assistance and translation |
 

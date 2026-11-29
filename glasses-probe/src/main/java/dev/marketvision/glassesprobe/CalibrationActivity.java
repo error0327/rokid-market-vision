@@ -54,6 +54,7 @@ public final class CalibrationActivity extends ComponentActivity {
     private static final int TRAVEL_PERCENT = MAX_POSITION_STEPS * STEP_PERCENT;
     private static final String UI_PREFERENCES = "market_ui";
     private static final String UI_LANGUAGE = "language";
+    private static final String WEB_SEARCH = "web_search";
     private static final List<String> LANGUAGES = List.of("", "en", "he", "ar", "ru");
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -90,6 +91,8 @@ public final class CalibrationActivity extends ComponentActivity {
     private List<String> voiceCodes = List.of();
     private boolean pairing;
     private LinearLayout adjustments;
+    private LinearLayout webControls;
+    private Button webSetting;
     private Button settings;
     private Button alignmentSettings;
     private Button up;
@@ -220,6 +223,9 @@ public final class CalibrationActivity extends ComponentActivity {
         done = control(adjustments, R.string.position_done, () -> setPositionEditing(false));
         done.setFocusableInTouchMode(true);
         adjustments.setVisibility(View.GONE);
+        webControls = controls(layout);
+        webSetting = control(webControls, R.string.scene_enable_web, this::toggleWebSearch);
+        webControls.setVisibility(View.GONE);
 
         topSpace = new View(this);
         bottomSpace = new View(this);
@@ -233,6 +239,7 @@ public final class CalibrationActivity extends ComponentActivity {
         wearable = new WearableSession(getPreferences(MODE_PRIVATE), mainHandler);
         voice = new LensVoice(this, mainHandler, this::handleVoiceCommand, status::setText);
         market = new LensMarket(this, wearable, () -> lensTracking.redraw());
+        updateWebSetting();
         lensTracking = new LensTracking(lensOverlay, align, status, getPreferences(MODE_PRIVATE), mainHandler,
             market::label, this::updateMarketControls);
         updatePosition();
@@ -396,16 +403,18 @@ public final class CalibrationActivity extends ComponentActivity {
     }
 
     private void showMarketDetails(List<String> codes, boolean spoken) {
-        if (codes.isEmpty()) return;
+        String provisional = String.join("\n\n", lensTracking.provisionalDetails());
+        if (codes.isEmpty() && provisional.isBlank()) return;
         var dialog = showHudDialog(new AlertDialog.Builder(this)
-            .setTitle(codes.size() == 1 ? R.string.market_details : R.string.market_compare)
-            .setMessage(R.string.market_loading_details)
+            .setTitle(codes.size() > 1 ? R.string.market_compare : R.string.market_details)
+            .setMessage(codes.isEmpty() ? provisional : getString(R.string.market_loading_details))
             .setPositiveButton(R.string.position_done, null)
             .setNeutralButton(R.string.voice_action, (ignored, button) -> requestVoice(codes)),
             AlertDialog.BUTTON_POSITIVE);
+        if (codes.isEmpty()) return;
         market.details(codes, result -> {
             if (!dialog.isShowing()) return;
-            dialog.setMessage(result);
+            dialog.setMessage(provisional.isBlank() ? result : result + "\n\n" + provisional);
             if (spoken) voice.speak(result.substring(0, Math.min(result.length(), 360)));
         });
     }
@@ -568,6 +577,29 @@ public final class CalibrationActivity extends ComponentActivity {
         else settings.requestFocus();
     }
 
+    private void toggleWebSearch() {
+        var settings = getSharedPreferences(UI_PREFERENCES, MODE_PRIVATE);
+        if (settings.getBoolean(WEB_SEARCH, false)) {
+            settings.edit().putBoolean(WEB_SEARCH, false).apply();
+            updateWebSetting();
+            return;
+        }
+        showHudDialog(new AlertDialog.Builder(this)
+            .setTitle(R.string.scene_enable_web)
+            .setMessage(R.string.scene_web_notice)
+            .setPositiveButton(R.string.scene_enable_web, (dialog, button) -> {
+                settings.edit().putBoolean(WEB_SEARCH, true).apply();
+                updateWebSetting();
+            })
+            .setNegativeButton(android.R.string.cancel, null), AlertDialog.BUTTON_NEGATIVE);
+    }
+
+    private void updateWebSetting() {
+        boolean enabled = getSharedPreferences(UI_PREFERENCES, MODE_PRIVATE).getBoolean(WEB_SEARCH, false);
+        webSetting.setText(enabled ? R.string.scene_disable_web : R.string.scene_enable_web);
+        market.setWebEnabled(enabled);
+    }
+
     private void toggleCamera(CameraMode requested) {
         if (mode == requested) {
             stopCamera(R.string.camera_off);
@@ -644,14 +676,16 @@ public final class CalibrationActivity extends ComponentActivity {
 
         long now = SystemClock.elapsedRealtime();
         if (packageTextAnalyzer != null && !editingPosition && !lensTracking.isCalibrating()
-                && wearable.isPaired() && viewportWidth > 0 && viewportHeight > 0 && now >= nextTextAt) {
+                && viewportWidth > 0 && viewportHeight > 0 && now >= nextTextAt) {
             nextTextAt = now + TEXT_INTERVAL_MS;
             var geometry = new HudCalibration.Geometry(frameWidth, frameHeight,
                 frame.getImageInfo().getRotationDegrees(), viewportWidth, viewportHeight);
-            packageTextAnalyzer.analyze(frame, completionExecutor, reads -> {
+            packageTextAnalyzer.analyze(frame, completionExecutor, boxes -> {
+                if (token == session && !editingPosition) lensTracking.observeDetections(geometry, boxes);
+            }, regions -> {
                 if (token != session || editingPosition || lensTracking.isCalibrating()) return;
-                market.identify(reads, named -> {
-                    if (token == session && !editingPosition) lensTracking.observeNames(geometry, named);
+                market.identify(regions, cards -> {
+                    if (token == session && !editingPosition) lensTracking.observeScene(geometry, cards);
                 });
             });
             return;
@@ -706,6 +740,7 @@ public final class CalibrationActivity extends ComponentActivity {
         actions.setVisibility(editingPosition || following || pairing ? View.GONE : View.VISIBLE);
         followActions.setVisibility(!editingPosition && (following || mode == CameraMode.OFF) ? View.VISIBLE : View.GONE);
         adjustments.setVisibility(editingPosition ? View.VISIBLE : View.GONE);
+        webControls.setVisibility(editingPosition ? View.VISIBLE : View.GONE);
         marks.setVisibility((following && !editingPosition) || pairing ? View.INVISIBLE : View.VISIBLE);
         lensOverlay.setVisibility(following && !editingPosition ? View.VISIBLE : View.INVISIBLE);
         boolean aligning = following && lensTracking.isCalibrating();
@@ -724,7 +759,7 @@ public final class CalibrationActivity extends ComponentActivity {
     }
 
     private void updateMarketControls() {
-        boolean available = mode == CameraMode.FOLLOW && wearable.isPaired();
+        boolean available = mode == CameraMode.FOLLOW && (wearable.isPaired() || lensTracking.hasScene());
         int pairVisibility = mode == CameraMode.OFF
             || (mode == CameraMode.FOLLOW && !lensTracking.isCalibrating() && !wearable.isPaired())
             ? View.VISIBLE : View.GONE;
@@ -736,8 +771,9 @@ public final class CalibrationActivity extends ComponentActivity {
         }
         int visibility = available ? View.VISIBLE : View.GONE;
         if (details.getVisibility() != visibility) details.setVisibility(visibility);
-        int codes = available ? lensTracking.actionCodes().size() : 0;
-        if (details.isEnabled() != (codes > 0)) details.setEnabled(codes > 0);
+        int codes = available && wearable.isPaired() ? lensTracking.actionCodes().size() : 0;
+        boolean hasDetails = available && (codes > 0 || lensTracking.hasScene());
+        if (details.isEnabled() != hasDetails) details.setEnabled(hasDetails);
         int text = codes > 1 ? R.string.market_compare : R.string.market_details;
         if (!details.getText().equals(getString(text))) details.setText(text);
     }

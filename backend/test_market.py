@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from backend.domain import barcode, amounts, parse_price_file
 from backend.promotions import parse_promotions
 from backend.store import MarketStore
+from backend.research import product_results
 from backend import main
 
 
@@ -22,6 +23,38 @@ XML = b"""<Root><ChainID>7290027600007</ChainID><SubChainID>001</SubChainID><Sto
 
 
 class MarketTest(unittest.TestCase):
+    def test_web_rating_belongs_to_exact_product_and_keeps_source(self):
+        name = "Xiaomi 212W HyperCharge Power Bank 25000"
+        url = "https://example.org/25000"
+        hits = [
+            {"url": "https://example.org/other", "rating": {"ratingValue": 5},
+             "schemas": [{"@type": "Product", "name": "Xiaomi Power Bank 20000"}]},
+            {"url": url, "schemas": [
+                {"@type": "Organization", "aggregateRating": {"ratingValue": "5"}},
+                {"@type": "Product", "name": name, "description": "<b>USB-C power bank</b>",
+                 "aggregateRating": {"ratingValue": "4.6", "reviewCount": 23}},
+            ]},
+        ]
+        match = product_results(name, hits)
+        self.assertEqual(match["url"], url)
+        self.assertEqual(match["description"], "USB-C power bank")
+        self.assertEqual(match["rating"], {"value": 4.6, "out_of": 5.0, "count": 23})
+        self.assertIsNone(product_results("Xiaomi", hits))
+
+    def test_research_route_is_authenticated_and_reports_unconfigured_provider(self):
+        with TemporaryDirectory() as tmp, patch.object(
+            main, "market", MarketStore(Path(tmp) / "research.sqlite")
+        ), patch.dict("os.environ", {"MARKET_BRAVE_SEARCH_KEY": ""}), TestClient(main.app) as client:
+            route = "/v1/wearable"
+            query = {"title": "Example Cocoa"}
+            self.assertEqual(client.post(route + "/research", json=query).status_code, 401)
+            pairing = client.post(route + "/pairings").json()
+            client.post(route + "/claim", json={"code": pairing["code"]}).raise_for_status()
+            headers = {"Authorization": "Bearer " + pairing["token"]}
+            result = client.post(route + "/research", json=query, headers=headers)
+            self.assertEqual(result.headers["Cache-Control"], "no-store")
+            self.assertEqual(result.json(), {"status": "unconfigured", "product": None})
+
     def test_normalizes_and_validates_gtin(self):
         self.assertEqual(barcode("036000291452"), "00036000291452")
         self.assertEqual(barcode("0036000291452"), barcode("036000291452"))

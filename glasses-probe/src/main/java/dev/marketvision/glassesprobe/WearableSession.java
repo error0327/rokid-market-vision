@@ -162,23 +162,41 @@ final class WearableSession implements AutoCloseable {
     void identify(List<String> names, Consumer<Map<String, WearableClient.NameMatch>> done) {
         String current = token();
         if (current == null || closed) {
-            done.accept(Map.of());
+            done.accept(null);
             return;
         }
         lookups.execute(() -> {
             try {
                 var found = client.identify(current, names);
                 handler.post(() -> {
-                    if (!closed) done.accept(current.equals(token()) ? found : Map.of());
+                    if (!closed) done.accept(current.equals(token()) ? found : null);
                 });
             } catch (WearableClient.HttpError error) {
                 handler.post(() -> {
                     if (closed) return;
                     if (error.status == 401) forget(current);
-                    done.accept(Map.of());
+                    done.accept(null);
                 });
             } catch (IOException | JSONException error) {
-                handler.post(() -> { if (!closed) done.accept(Map.of()); });
+                handler.post(() -> { if (!closed) done.accept(null); });
+            }
+        });
+    }
+
+    void research(String title, Consumer<WearableClient.Research> done) {
+        String current = token();
+        if (current == null || closed) {
+            done.accept(null);
+            return;
+        }
+        lookups.execute(() -> {
+            try {
+                var found = client.research(current, title);
+                handler.post(() -> {
+                    if (!closed) done.accept(current.equals(token()) ? found : null);
+                });
+            } catch (IOException | JSONException error) {
+                handler.post(() -> { if (!closed) done.accept(null); });
             }
         });
     }
