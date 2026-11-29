@@ -121,4 +121,27 @@
     <string name="watch_channel">انخفاض الأسعار</string>
     <string name="watch_lower">أدنى سعر جديد %1$s في %2$s</string>
     <string name="promotion_min">الحد الأدنى للكمية %1$s</string>
+    <string name="rokid_install_button">تثبيت التطبيق أو تحديثه على النظارة</string>
+    <string name="rokid_open_button">فتح التطبيق على النظارة</string>
+    <string name="rokid_install_phone_version">التثبيت عبر اتصال Rokid يتطلب Android 12 أو أحدث.</string>
+    <string name="rokid_install_wifi">فعّل Wi-Fi على هاتفك لإرسال التطبيق.</string>
+    <string name="rokid_install_hi_required">ثبّت Hi Rokid أو حدّثه ثم اتصل بالنظارة فيه مرة واحدة.</string>
+    <string name="rokid_install_authorize">وافق على إدارة الجهاز في نافذة تفويض Rokid.</string>
+    <string name="rokid_install_auth_failed">تعذر تفويض Rokid أو رُفض.</string>
+    <string name="rokid_install_authorize_again">إعادة التفويض</string>
+    <string name="rokid_install_preparing">جارٍ إعداد تطبيق Market Vision للنظارة…</string>
+    <string name="rokid_install_missing_apk">هذه النسخة لا تتضمن تطبيقًا صالحًا وموقّعًا للنظارة.</string>
+    <string name="rokid_install_connecting">جارٍ الاتصال بالنظارة…</string>
+    <string name="rokid_install_link_failed">فشل الاتصال. تأكد من اتصال النظارة بتطبيق Hi Rokid.</string>
+    <string name="rokid_install_uploading">جارٍ إرسال وتثبيت Market Vision…</string>
+    <string name="rokid_install_checking">جارٍ التحقق من تثبيت Market Vision…</string>
+    <string name="rokid_install_opening">جارٍ فتح Market Vision في العدسات…</string>
+    <string name="rokid_install_timeout">لم تؤكد النظارة العملية في الوقت المحدد.</string>
+    <string name="rokid_install_failed">تعذر تثبيت التطبيق. يتطلب التحديث مفتاح توقيع النسخة المثبتة.</string>
+    <string name="rokid_install_app_missing">تطبيق Market Vision غير مثبت على النظارة. ثبّته أولًا.</string>
+    <string name="rokid_install_open_failed">تم التثبيت. لم تؤكد النظارة فتح التطبيق.</string>
+    <string name="rokid_open_failed">لم تؤكد النظارة فتح التطبيق.</string>
+    <string name="rokid_install_finished">تم التثبيت والفتح. أدخل الرمز إذا ظهر في العدسات.</string>
+    <string name="rokid_open_finished">تم فتح Market Vision على نظارتك.</string>
+    <string name="rokid_install_finished_offline">تم التثبيت والفتح. تتطلب الأسعار المباشرة نسخة متصلة بخادم أسعار HTTPS مشترك.</string>
 </resources>

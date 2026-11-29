@@ -121,4 +121,27 @@
     <string name="watch_channel">ירידות מחיר</string>
     <string name="watch_lower">שפל חדש %1$s ב־%2$s</string>
     <string name="promotion_min">כמות מזערית %1$s</string>
+    <string name="rokid_install_button">התקנה או עדכון במשקפיים</string>
+    <string name="rokid_open_button">פתיחה במשקפיים</string>
+    <string name="rokid_install_phone_version">התקנה דרך חיבור Rokid דורשת Android 12 ואילך.</string>
+    <string name="rokid_install_wifi">הפעילו Wi-Fi בטלפון כדי לשלוח את האפליקציה.</string>
+    <string name="rokid_install_hi_required">התקינו או עדכנו את Hi Rokid וחברו אליו את המשקפיים פעם אחת.</string>
+    <string name="rokid_install_authorize">אשרו ניהול מכשיר בחלון ההרשאה של Rokid.</string>
+    <string name="rokid_install_auth_failed">לא התקבלה הרשאת Rokid או שהיא נדחתה.</string>
+    <string name="rokid_install_authorize_again">אישור מחדש</string>
+    <string name="rokid_install_preparing">מכין את Market Vision למשקפיים…</string>
+    <string name="rokid_install_missing_apk">בגרסה זו אין APK חתום ותקין למשקפיים.</string>
+    <string name="rokid_install_connecting">מתחבר למשקפיים…</string>
+    <string name="rokid_install_link_failed">החיבור נכשל. בדקו שהמשקפיים מחוברים ל־Hi Rokid.</string>
+    <string name="rokid_install_uploading">שולח ומתקין את Market Vision…</string>
+    <string name="rokid_install_checking">בודק אם Market Vision מותקנת…</string>
+    <string name="rokid_install_opening">פותח את Market Vision בעדשות…</string>
+    <string name="rokid_install_timeout">לא התקבל אישור מהמשקפיים בזמן.</string>
+    <string name="rokid_install_failed">לא ניתן להתקין את ה־APK. עדכון דורש את מפתח החתימה של ההתקנה הקיימת.</string>
+    <string name="rokid_install_app_missing">Market Vision עדיין אינה מותקנת במשקפיים. התקינו אותה תחילה.</string>
+    <string name="rokid_install_open_failed">הותקן. המשקפיים לא אישרו את פתיחת האפליקציה.</string>
+    <string name="rokid_open_failed">המשקפיים לא אישרו את פתיחת האפליקציה.</string>
+    <string name="rokid_install_finished">הותקן ונפתח. הזינו את הקוד אם הוא מופיע בעדשות.</string>
+    <string name="rokid_open_finished">Market Vision נפתחה במשקפיים.</string>
+    <string name="rokid_install_finished_offline">הותקן ונפתח. למחירים חיים דרושה גרסה שמוגדרת לשרת מחירים משותף ב־HTTPS.</string>
 </resources>

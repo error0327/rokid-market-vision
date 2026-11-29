@@ -4,7 +4,33 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10'
 }
 
+abstract class BundleRokidApk extends DefaultTask {
+    @InputFile
+    @Optional
+    @PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract RegularFileProperty getApk()
+
+    @OutputDirectory
+    abstract DirectoryProperty getAssetsDirectory()
+
+    @javax.inject.Inject
+    abstract FileSystemOperations getFiles()
+
+    @TaskAction
+    void bundle() {
+        files.sync {
+            into(assetsDirectory)
+            if (apk.isPresent()) {
+                from(apk) {
+                    rename { 'market-vision-rv101.apk' }
+                }
+            }
+        }
+    }
+}
+
 def endpoint = providers.gradleProperty('marketApiUrl').getOrElse('')
+def releaseGlassesApk = providers.gradleProperty('marketRokidReleaseApk')
 if (endpoint && !(new URI(endpoint).scheme == 'https' && new URI(endpoint).host && !new URI(endpoint).userInfo && !new URI(endpoint).query && !new URI(endpoint).fragment)) {
     throw new GradleException('marketApiUrl must be an HTTPS base URL without credentials, query or fragment')
 }
@@ -16,8 +42,8 @@ android {
         applicationId 'dev.marketvision.app'
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName '0.2.0'
+        versionCode 3
+        versionName '0.3.0'
         buildConfigField 'String', 'API_URL', groovy.json.JsonOutput.toJson(endpoint)
     }
     buildTypes {
@@ -36,6 +62,21 @@ android {
 
 kotlin { jvmToolchain(17) }
 
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def bundle = tasks.register("bundle${variant.name.capitalize()}RokidApk", BundleRokidApk) {
+            assetsDirectory.set(layout.buildDirectory.dir("generated/rokid-apk/${variant.name}"))
+            if (variant.buildType == 'debug') {
+                dependsOn(':glasses-probe:assembleDebug')
+                apk.set(project(':glasses-probe').layout.buildDirectory.file('outputs/apk/debug/glasses-probe-debug.apk'))
+            } else if (releaseGlassesApk.isPresent()) {
+                apk.fileValue(file(releaseGlassesApk.get()))
+            }
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(bundle) { it.assetsDirectory }
+    }
+}
+
 dependencies {
     implementation 'androidx.activity:activity-compose:1.10.1'
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.9.2'
@@ -46,5 +87,6 @@ dependencies {
     implementation 'androidx.camera:camera-mlkit-vision:1.4.2'
     implementation 'com.google.mlkit:barcode-scanning:17.3.0'
     implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'com.rokid.cxr:client-l:1.1.2'
     testImplementation 'junit:junit:4.13.2'
 }

@@ -121,4 +121,27 @@
     <string name="watch_channel">Снижения цен</string>
     <string name="watch_lower">Новый минимум %1$s в %2$s</string>
     <string name="promotion_min">Минимальное количество %1$s</string>
+    <string name="rokid_install_button">Установить или обновить на очках</string>
+    <string name="rokid_open_button">Открыть на очках</string>
+    <string name="rokid_install_phone_version">Установка через Rokid требует Android 12 или новее.</string>
+    <string name="rokid_install_wifi">Включите Wi-Fi на телефоне для передачи приложения.</string>
+    <string name="rokid_install_hi_required">Установите или обновите Hi Rokid и один раз подключите в нём очки.</string>
+    <string name="rokid_install_authorize">Разрешите управление устройством в запросе Rokid.</string>
+    <string name="rokid_install_auth_failed">Разрешение Rokid недоступно или отклонено.</string>
+    <string name="rokid_install_authorize_again">Повторить авторизацию</string>
+    <string name="rokid_install_preparing">Подготавливаем приложение Market Vision для очков…</string>
+    <string name="rokid_install_missing_apk">В этой сборке отсутствует действительный подписанный APK для очков.</string>
+    <string name="rokid_install_connecting">Подключаемся к очкам…</string>
+    <string name="rokid_install_link_failed">Ошибка связи. Проверьте, что очки подключены к Hi Rokid.</string>
+    <string name="rokid_install_uploading">Передаём и устанавливаем Market Vision…</string>
+    <string name="rokid_install_checking">Проверяем установку Market Vision…</string>
+    <string name="rokid_install_opening">Открываем Market Vision на дисплее очков…</string>
+    <string name="rokid_install_timeout">Очки не подтвердили операцию вовремя.</string>
+    <string name="rokid_install_failed">Не удалось установить APK. Для обновления нужен ключ подписи установленной версии.</string>
+    <string name="rokid_install_app_missing">Market Vision ещё не установлен на очках. Сначала установите приложение.</string>
+    <string name="rokid_install_open_failed">Приложение установлено. Очки не подтвердили запуск.</string>
+    <string name="rokid_open_failed">Очки не подтвердили запуск приложения.</string>
+    <string name="rokid_install_finished">Установлено и открыто. Введите код, если он появится на дисплее очков.</string>
+    <string name="rokid_open_finished">Market Vision открыт на очках.</string>
+    <string name="rokid_install_finished_offline">Установлено и открыто. Для актуальных цен нужна сборка с общим сервером HTTPS.</string>
 </resources>

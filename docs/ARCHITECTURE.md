@@ -34,6 +34,8 @@ The native RV101 app maps up to two distinct, unambiguous barcode centers from r
 
 The phone claims a short-lived code displayed in the lenses. The backend stores hashes of separate phone and glasses session credentials. The phone credential controls area, language and revocation. The glasses credential authorizes wearable lookups. Both apps connect to the same backend. The RV101 needs Wi‑Fi or an internet-connected hotspot for prices. No phone background gateway or camera upload is required. The wearable moves labels from local detections, queries at most two label lookups concurrently and caches results briefly. It falls back to the barcode when unpaired and labels missing, unavailable or nonrecent prices explicitly. Push-to-talk uses the Android on-device recognizer and a local speech voice when available.
 
+Phone-led installation uses a separate Rokid CXR-L `CUSTOMAPP` session scoped to the Market Vision glasses package. The phone requests device-management authorization and uploads only the signed APK embedded in its build. Rokid returns install, package presence and launch callbacks. The setup entry point opens the existing lens pairing flow. Installation and launch credentials stay on the phone and are distinct from backend price credentials. [Rokid SDK overview](https://developerdoc.rokid.com/sdk?lang=en)
+
 ## API and storage
 
 | Endpoint | Result |

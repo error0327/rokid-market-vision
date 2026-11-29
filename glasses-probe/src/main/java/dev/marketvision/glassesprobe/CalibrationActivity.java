@@ -3,6 +3,7 @@ package dev.marketvision.glassesprobe;
 import android.Manifest;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
@@ -37,6 +38,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 
 public final class CalibrationActivity extends ComponentActivity {
+    static final String SHOW_PAIRING = "dev.marketvision.glassesprobe.SHOW_PAIRING";
     private static final int GREEN = Color.rgb(130, 255, 168);
     private static final long START_TIMEOUT_MS = 10_000;
     private static final String DISPLAY_POSITION = "display_position";
@@ -210,6 +212,26 @@ public final class CalibrationActivity extends ComponentActivity {
         updateCameraControls();
         setContentView(root);
         toggle.requestFocus();
+        handleSetupIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleSetupIntent(intent);
+    }
+
+    private void handleSetupIntent(Intent intent) {
+        if (!intent.getBooleanExtra(SHOW_PAIRING, false)) return;
+        intent.removeExtra(SHOW_PAIRING);
+        if (!wearable.isPaired() && !pairing) {
+            if (mode != CameraMode.OFF) stopCamera(R.string.camera_off);
+            if (editingPosition) setPositionEditing(false);
+            pairPhone();
+        } else if (mode == CameraMode.OFF && !pairing) {
+            status.setText(R.string.pair_success);
+        }
     }
 
     private boolean handlePositionKey(int key, KeyEvent event) {

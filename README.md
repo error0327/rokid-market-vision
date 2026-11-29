@@ -17,7 +17,17 @@ For a physical pilot, build both APKs against the same configured HTTPS endpoint
 .\gradlew.bat -PmarketApiUrl=https://your-market-api.example :app:assembleDebug :glasses-probe:assembleDebug
 ```
 
-Open **Pair phone** on the glasses and enter the ten-character code under **Rokid setup** on the phone. Use **Apply current area and language** after changing either. **Follow label** opens the wearable camera. On first use, complete the three-point calibration. **Details** or **Compare** opens the visible products' offers and facts. Hold the details button or use **Speak** in the details dialog for push-to-talk. Available commands are compare, cheapest, repeat and stop, with equivalents in supported languages.
+### Install the glasses app from Market Vision
+
+1. Connect the RV101 to Hi Rokid once. Leave Bluetooth and phone Wi-Fi on. Phone-led installation requires Android 12 or later.
+2. In **Market Vision AI → Rokid setup**, select **Install or update on glasses**. Approve Rokid's device-management prompt when it appears. The phone sends its bundled Market Vision APK, checks that the package is installed, and opens the setup screen in the lenses.
+3. If the lenses show a ten-character code, enter it in **Rokid setup** to finish pairing for prices. Use **Apply current area and language** after changing either.
+
+For later use, **Open on glasses** launches the installed wearable app from the phone. The built-in **Pair phone** control remains available on the RV101 if you need another code. **Follow label** opens its camera. Complete the three-point calibration the first time, then use **Details** or **Compare** for the visible products. Hold the details button or use **Speak** in the dialog for push-to-talk.
+
+This route uses [Rokid's CXR-L SDK](https://developerdoc.rokid.com/sdk?lang=en). Hi Rokid supplies the authorized device link. Market Vision owns the installation flow, so the user skips the Toolbox and file picker. CXR-M is the documented direct-connect option and requires Rokid business access. Hardware confirmation of the new installer is pending.
+
+The debug phone build embeds the signed APK produced by the glasses module in the same build. For a release phone build, pass `-PmarketRokidReleaseApk=C:/path/to/signed-glasses.apk` with a signed glasses APK built against the same HTTPS endpoint. Use the original glasses signing key for updates. A release phone build without a bundled APK can open a previously installed app and pair for prices.
 
 ## Run the backend
 

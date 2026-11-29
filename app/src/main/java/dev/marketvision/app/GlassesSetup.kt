@@ -1,15 +1,22 @@
 package dev.marketvision.app
 
+import android.app.Activity
 import android.content.Context
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -31,7 +38,7 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
-internal fun GlassesSetup(city: String, language: String) {
+internal fun GlassesSetup(city: String, language: String, activity: Activity, installer: RokidInstaller?) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("glasses_session", Context.MODE_PRIVATE) }
     val api = remember { MarketApi(BuildConfig.API_URL) }
@@ -86,7 +93,12 @@ internal fun GlassesSetup(city: String, language: String) {
         onDismissRequest = { if (!busy) opened = false },
         title = { Text(stringResource(R.string.glasses_setup)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (Build.VERSION.SDK_INT >= 31 && installer != null) RokidInstallation(activity, installer, busy)
+                else Text(stringResource(R.string.rokid_install_phone_version), color = Soft)
                 if (enteringCode || token == null) {
                     Text(stringResource(R.string.glasses_instructions))
                     OutlinedTextField(
@@ -137,4 +149,26 @@ internal fun GlassesSetup(city: String, language: String) {
             TextButton(enabled = !busy, onClick = { opened = false }) { Text(stringResource(android.R.string.cancel)) }
         },
     )
+}
+
+@RequiresApi(31)
+@Composable
+private fun RokidInstallation(activity: Activity, installer: RokidInstaller, pairing: Boolean) {
+    val state by installer.state.collectAsState()
+    val bundled = remember(activity) {
+        runCatching { activity.assets.list("").orEmpty().contains(ROKID_APK_ASSET) }.getOrDefault(false)
+    }
+    TextButton(enabled = bundled && !state.busy && !pairing, onClick = {
+        installer.begin(activity, RokidInstaller.Action.INSTALL)
+    }) { Text(stringResource(R.string.rokid_install_button)) }
+    TextButton(enabled = !state.busy && !pairing, onClick = {
+        installer.begin(activity, RokidInstaller.Action.OPEN)
+    }) { Text(stringResource(R.string.rokid_open_button)) }
+    if (!bundled) Text(stringResource(R.string.rokid_install_missing_apk), color = Soft)
+    if (state.message != 0) Text(stringResource(state.message), color = Soft)
+    if (state.reauthorize) {
+        TextButton(enabled = !pairing, onClick = { installer.authorizeAgain(activity) }) {
+            Text(stringResource(R.string.rokid_install_authorize_again))
+        }
+    }
 }

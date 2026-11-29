@@ -1,7 +1,9 @@
 package dev.marketvision.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -11,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -82,6 +85,8 @@ private val colors = darkColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    private val rokidInstaller by viewModels<RokidInstaller>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val clearBar = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -89,9 +94,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = colors) {
                 Surface(Modifier.fillMaxSize(), color = Ink, contentColor = colors.onBackground) {
-                    MarketScreen()
+                    MarketScreen(this, if (Build.VERSION.SDK_INT >= 31) rokidInstaller else null)
                 }
             }
+        }
+    }
+
+    @Deprecated("Rokid CXR-L chooses the authorization request code")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == ROKID_AUTH_REQUEST && Build.VERSION.SDK_INT >= 31) {
+            rokidInstaller.authorized(resultCode, data)
         }
     }
 }
@@ -103,7 +116,7 @@ private enum class Page(val label: Int) {
 private enum class CaptureMode { Single, Live }
 
 @Composable
-private fun MarketScreen(model: MarketViewModel = viewModel()) {
+private fun MarketScreen(activity: MainActivity, installer: RokidInstaller?, model: MarketViewModel = viewModel()) {
     val context = LocalContext.current
     val locale = LocalConfiguration.current.locales[0]
     val language = locale.language.let { if (it == "iw") "he" else it }.takeIf { it in setOf("en", "he", "ar", "ru") } ?: "en"
@@ -219,7 +232,7 @@ private fun MarketScreen(model: MarketViewModel = viewModel()) {
                     busy = busy,
                 )
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                GlassesSetup(model.city, language)
+                GlassesSetup(model.city, language, activity, installer)
                 BasketPanel(selected.takeUnless { busy }, model.city)
                 PackagingTools(language)
                 Button(modifier = Modifier.fillMaxWidth(), enabled = !busy,

@@ -123,4 +123,27 @@
     <string name="watch_channel">Price drops</string>
     <string name="watch_lower">New low %1$s at %2$s</string>
     <string name="promotion_min">Minimum quantity %1$s</string>
+    <string name="rokid_install_button">Install or update on glasses</string>
+    <string name="rokid_open_button">Open on glasses</string>
+    <string name="rokid_install_phone_version">Installing over the Rokid link requires Android 12 or later.</string>
+    <string name="rokid_install_wifi">Turn on Wi-Fi on your phone to send the app.</string>
+    <string name="rokid_install_hi_required">Install or update Hi Rokid and connect your glasses there once.</string>
+    <string name="rokid_install_authorize">Approve device management in the Rokid authorization prompt.</string>
+    <string name="rokid_install_auth_failed">Rokid authorization was unavailable or declined.</string>
+    <string name="rokid_install_authorize_again">Authorize again</string>
+    <string name="rokid_install_preparing">Preparing the Market Vision glasses app…</string>
+    <string name="rokid_install_missing_apk">This build has no valid signed glasses APK.</string>
+    <string name="rokid_install_connecting">Connecting to your glasses…</string>
+    <string name="rokid_install_link_failed">The glasses link failed. Check that the glasses are connected to Hi Rokid.</string>
+    <string name="rokid_install_uploading">Sending and installing Market Vision…</string>
+    <string name="rokid_install_checking">Checking whether Market Vision is installed…</string>
+    <string name="rokid_install_opening">Opening Market Vision in the lenses…</string>
+    <string name="rokid_install_timeout">The glasses did not confirm the operation in time.</string>
+    <string name="rokid_install_failed">The glasses could not install the APK. An existing copy must use the same signing key.</string>
+    <string name="rokid_install_app_missing">Market Vision is missing on the glasses. Install it first.</string>
+    <string name="rokid_install_open_failed">Installed. The glasses did not confirm opening the app.</string>
+    <string name="rokid_open_failed">The glasses did not confirm opening the app.</string>
+    <string name="rokid_install_finished">Installed and opened. Enter the code if one appears in the lenses.</string>
+    <string name="rokid_open_finished">Market Vision opened on your glasses.</string>
+    <string name="rokid_install_finished_offline">Installed and opened. Live prices require a build configured with a shared HTTPS market server.</string>
 </resources>
