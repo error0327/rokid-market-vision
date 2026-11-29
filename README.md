@@ -2,6 +2,23 @@
 
 An Android shopping assistant for the Israeli market. Phase 1 includes on-device barcode recognition, official branch price comparisons, Open Food Facts product details and a green HUD simulator. Add up to four products to compare their published prices. **Live product HUD** overlays labels for up to two visible barcodes in the phone camera preview.
 
+## The two apps
+
+| App | Runs on | What it does |
+| --- | --- | --- |
+| Market Vision AI | Android phone | Pair glasses, choose the shopping area, scan products, read packaging, compare branches, manage baskets and price alerts, and see detailed results. |
+| Market Vision · Rokid | Rokid RV101 | Use the built-in camera, keep up to two green price labels over visible barcodes, and open comparison details or use local voice where supported. Calibration and diagnostics remain available. |
+
+The phone supplies the shopping area and language during pairing. The glasses use their own network connection to reach the same HTTPS backend. The label position is computed on the glasses, and price requests carry the barcode rather than the camera image. Cloud packaging analysis is an optional, separate phone feature. Device acceptance for this integrated build is pending.
+
+For a physical pilot, build both APKs against the same configured HTTPS endpoint:
+
+```powershell
+.\gradlew.bat -PmarketApiUrl=https://your-market-api.example :app:assembleDebug :glasses-probe:assembleDebug
+```
+
+Open **Pair phone** on the glasses and enter the ten-character code under **Rokid setup** on the phone. Use **Apply current area and language** after changing either. **Follow label** opens the wearable camera. On first use, complete the three-point calibration. **Details** or **Compare** opens the visible products' offers and facts. Hold the details button or use **Speak** in the details dialog for push-to-talk. Available commands are compare, cheapest, repeat and stop, with equivalents in supported languages.
+
 ## Run the backend
 
 From the project root with Python 3.13:
@@ -10,17 +27,30 @@ From the project root with Python 3.13:
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend/requirements.txt
 .\.venv\Scripts\python.exe -m backend.ingest shufersal 1 2
-.\.venv\Scripts\python.exe -m backend.ingest carrefour 2 4 89 116 128
+.\.venv\Scripts\python.exe -m backend.ingest carrefour 4 89 116 128
+.\.venv\Scripts\python.exe -m backend.ingest super-pharm 98
 .\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8765 --no-access-log
 ```
 
-Repeat the import commands to refresh the seven pilot branches in Tel Aviv, Jerusalem and Ashkelon. The importer reads full retailer snapshots. Intra-day changes and specials can appear at the retailer before they appear here. The app shows the file publication time and retailer item change time separately.
+Repeat the import commands to refresh the covered branches. The importer reads full retailer snapshots and stores dated regular price changes. Super-Pharm and available Carrefour PromoFull snapshots add separately labelled terms. Intra-day changes can appear at the retailer before they appear here. The app shows the file publication time and retailer item change time separately.
+
+All nine named retailers can go through the local official-file importer. Place one official `Stores` file and the chosen branch's `PriceFull` and optional `PromoFull` files in the directory, then pass the real publisher portal and branch ID. A local import requires filenames with publisher timestamps and validates chain and branch IDs before saving prices.
+
+```powershell
+python -m backend.ingest --from-directory .\var\official-drop --source https://url.publishedprices.co.il/ rami-levy 1
+```
 
 | Optional server variable | Purpose |
 | --- | --- |
 | `MARKET_DB` | Alternate SQLite path. Pass the same path to the importer with `--db`. |
 | `MARKET_OFF_USER_AGENT` | Open Food Facts user agent in `AppName/Version (contact email)` format. Set before public deployment. |
 | `CHEAPERSAL_API_KEY` | Server-only optional key. Enables Cheapersal with official snapshots as fallback. |
+| `MARKET_BRANCH_COORDINATES` | Optional verified branch CSV with `branch_id,latitude,longitude,source_url`. Nearby prices use covered official branches within the selected radius. |
+| `MARKET_VISION_PROVIDER`, `MARKET_VISION_MODEL` | Optional cloud analysis adapter. Choose `openai` or `gemini` and a vision-capable model. |
+| `OPENAI_API_KEY` or `GEMINI_API_KEY` | Server-side credentials for the chosen provider. |
+| `MARKET_VISION_ACCESS_TOKEN` | Private access credential for optional packaging analysis over HTTPS. Use a random secret of at least 32 characters. |
+
+For a hosted pilot, provide HTTPS, request size limits and rate limits, including limits on pairing creation and cloud analysis. Keep temporary request bodies and authorization headers out of logs. Configure and refresh coordinates using verified branch sources before enabling radius searches. The phone can compare by city without location access. The local packaging reader uses Latin-script OCR. The optional AI route handles additional scripts or translation when a user explicitly sends a package photo and the provider is configured.
 
 ## Run Android on Pixel 7 Pro
 
@@ -62,12 +92,19 @@ The Pixel 7 Pro virtual camera saw two distinct EAN-13 targets in one scene. Bot
 
 Open **Settings** to adjust **Display position**. **Up**, **Down** and **Center** apply immediately, and **Done** returns to the camera controls. Directional keys adjust the position while the setting is open. The probe controls start 6% higher and can move up to 12% in either direction from center. The choice is saved on the glasses.
 
-For a barcode test, position one EAN-13, EAN-8 or UPC-A product barcode in view and select **Scan barcode**. The HUD shows the first code confirmed in two consecutive analysis results, elapsed time from the first camera frame to that read, frame size and frames analyzed per second. Select **Stop scanning** between products to take a fresh measurement. The decoder is bundled for on-device use and the probe APK has no Internet permission. The Pixel 7 Pro virtual camera decoded a known EAN-13 in this mode. It displayed no code with the target out of sight, cleared the read on restart, and released the camera on stop and exit. The RV101 wearer confirmed a correct retail barcode read. Wearable barcode throughput remains to be measured.
+For a barcode test, position one EAN-13, EAN-8 or UPC-A product barcode in view and select **Scan barcode**. The HUD shows the first code confirmed in two consecutive analysis results, elapsed time from the first camera frame to that read, frame size and frames analyzed per second. Select **Stop scanning** between products to take a fresh measurement. The decoder runs locally. The Pixel 7 Pro virtual camera decoded a known EAN-13 in this mode. It displayed no code with the target out of sight, cleared the read on restart, and released the camera on stop and exit. The RV101 wearer confirmed a correct retail barcode read. Wearable barcode throughput remains to be measured.
 
 Version 0.4.0 adds **Follow label**. At your usual shopping distance, line up the center of one visible barcode with each of the three green crosses and select **Set point** each time. Keep the same barcode and distance. After alignment, a green dot marks the barcode and a short leader line connects it to the barcode number. Move the product left, right and up to check the alignment. The marker disappears when the barcode is lost. Select **Recalibrate** if the dot is offset or you want to test at a different distance. The lens calibration is saved independently of the display-position setting. This probe uses the barcode number to test placement. Sourced price labels and tracking packaging with the code hidden are later steps.
 
 At a 480 × 398 viewport on the Pixel 7 Pro emulator, a barcode from the virtual camera completed the three-point calibration. The rendered label moved right and up as the view changed, cleared when the barcode left view, and returned after relaunch using the saved calibration. **Scan barcode** also decoded the target after leaving **Follow label**.
 
 The Pixel 7 Pro emulator verified the 480 × 398 layout, 640 × 480 frame delivery, and camera release on manual stop and when leaving the app. Build and lint checks passed. Hi Rokid reported RV101 firmware `1.29.013`. The wearer reported a first frame and **640 × 480 at 24.9 FPS** on the physical RV101. This is the frame callback rate measured by the calibration probe. The wearer confirmed all five marks are visible in both lenses and asked for a higher position. Optical error and motion latency for **Follow label** still need a physical RV101 check.
+
+## Remaining acceptance and coverage
+
+- Exercise pairing, real lens alignment, price labels, two-barcode switching, lens localization, voice availability, reconnect, and battery during one final device run. The earlier v0.4.0 emulator result covers single-barcode alignment only.
+- The wearable tracks visible barcodes. Tracking the package after it turns away and automatic shelf recognition still require a qualified detector and physical validation.
+- Collect verified branch coordinates and qualify each of the six download-only publishers' automatic routes. Incremental price refresh and unattended import deployment are separate from the full-snapshot importer.
+- Manufacturer product feeds, automated analysis of advertised discount claims, split-basket routing, and production migration to PostgreSQL remain follow-up work. Current history reports observed published prices and branch basket totals use current regular offers.
 
 [Architecture](docs/ARCHITECTURE.md) · [Source and device research](docs/RESEARCH.md) · [Roadmap](docs/ROADMAP.md)

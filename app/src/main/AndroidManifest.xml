@@ -2,12 +2,17 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application android:label="@string/app_name" android:icon="@drawable/market_icon"
         android:allowBackup="false" android:fullBackupContent="@xml/legacy_backup_rules"
         android:dataExtractionRules="@xml/backup_rules"
         android:supportsRtl="true" android:localeConfig="@xml/locales" tools:targetApi="33"
         android:theme="@android:style/Theme.Material.NoActionBar">
+        <service android:name=".PriceAlertJob" android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

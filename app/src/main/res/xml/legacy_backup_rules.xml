@@ -1,3 +1,4 @@
 <full-backup-content>
     <exclude domain="root" path="." />
+    <exclude domain="sharedpref" path="glasses_session.xml" />
 </full-backup-content>

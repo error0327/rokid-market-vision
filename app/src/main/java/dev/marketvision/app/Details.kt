@@ -1,5 +1,6 @@
 package dev.marketvision.app
 
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -25,13 +26,13 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable
-internal fun PriceDetails(result: PriceResult?, city: String) {
+internal fun PriceDetails(result: PriceResult?, city: String, scopeLabel: String? = null) {
     Text(stringResource(R.string.branch_prices), style = MaterialTheme.typography.titleLarge, color = Laser)
     if (result == null) {
         Text(stringResource(R.string.prices_unavailable), color = Soft)
         return
     }
-    val scope = city.ifEmpty { stringResource(R.string.all_areas) }
+    val scope = scopeLabel ?: city.ifEmpty { stringResource(R.string.all_areas) }
     Text(stringResource(R.string.results_scope, result.matchedBranches, scope), color = Soft)
     if (result.offers.isEmpty()) {
         Text(stringResource(if (result.coverage == 0) R.string.no_branch_data else R.string.no_prices), color = Soft)
@@ -49,6 +50,7 @@ internal fun PriceDetails(result: PriceResult?, city: String) {
                     Text(offer.branch, style = MaterialTheme.typography.titleMedium)
                     Text(listOfNotNull(offer.chain, offer.city?.takeIf { it.isNotEmpty() },
                         offer.address?.takeIf { it.isNotEmpty() }).joinToString(" · "), color = Soft)
+                    offer.distanceKm?.let { Text(stringResource(R.string.branch_distance, it), color = Soft) }
                 }
                 Text(ils(offer.price), color = Laser, style = MaterialTheme.typography.titleLarge)
             }
@@ -56,6 +58,8 @@ internal fun PriceDetails(result: PriceResult?, city: String) {
             if (offer.promotion != null) {
                 Text(stringResource(R.string.promotion, offer.promotion), color = Laser)
                 if (offer.promotionRequiresClub) Text(stringResource(R.string.membership), color = Soft)
+                offer.promotionMin?.let { Text(stringResource(R.string.promotion_min, it), color = Soft) }
+                offer.promotionTerms?.let { Text(it, color = Soft) }
                 offer.promotionValidUntil?.let { Text(stringResource(R.string.valid_until, israelTime(it)), color = Soft) }
             }
             val status = when (offer.freshness) {
@@ -67,6 +71,14 @@ internal fun PriceDetails(result: PriceResult?, city: String) {
             offer.publishedAt?.let { Text(stringResource(R.string.published_at, israelTime(it)), color = Soft) }
             Text(stringResource(R.string.price_updated_at, israelTime(offer.updatedAt)), color = Soft)
             SourceLink(if (offer.source == "cheapersal") "Cheapersal" else offer.chain, offer.sourceUrl)
+            if (!offer.address.isNullOrBlank()) {
+                val maps = LocalUriHandler.current
+                val destination = listOfNotNull(offer.address, offer.city, "Israel").joinToString(", ")
+                TextButton(onClick = {
+                    val url = "https://www.google.com/maps/dir/?api=1&destination=" + Uri.encode(destination)
+                    runCatching { maps.openUri(url) }
+                }) { Text(stringResource(R.string.branch_directions)) }
+            }
         }
     }
 }
@@ -81,7 +93,7 @@ private fun UnitPrices(offer: Offer) {
 }
 
 @Composable
-internal fun ProductDetails(result: Result) {
+internal fun ProductDetails(result: Result, preferences: List<String>) {
     val facts = result.product
     Text(stringResource(R.string.product), style = MaterialTheme.typography.titleLarge, color = Laser)
     if (facts == null) {
@@ -89,10 +101,12 @@ internal fun ProductDetails(result: Result) {
         return
     }
     DetailCard {
+        facts.cachedAt?.let { Text(stringResource(R.string.cached_facts, israelTime(it)), color = Soft) }
         facts.brand?.let { Text(it) }
         facts.quantity?.let { Text(it, color = Soft) }
         Text(stringResource(R.string.ingredients), style = MaterialTheme.typography.titleMedium, color = Laser)
         Text(facts.ingredients ?: stringResource(R.string.unknown))
+        PreferenceMatches(facts, preferences)
         Text(stringResource(R.string.allergens), style = MaterialTheme.typography.titleMedium, color = Laser)
         Text(facts.allergens.takeUnless { it.isEmpty() }?.joinToString(", ") { label(it) }
             ?: stringResource(R.string.unknown))
@@ -122,9 +136,18 @@ internal fun ProductDetails(result: Result) {
 }
 
 @Composable
-internal fun CompareDetails(items: List<Result>, onRemove: (Result) -> Unit) {
+internal fun CompareDetails(items: List<Result>, preferences: List<String>, onRemove: (Result) -> Unit) {
     Text(stringResource(R.string.compare), style = MaterialTheme.typography.titleLarge, color = Laser)
     if (items.size < 2) Text(stringResource(R.string.add_products_hint), color = Soft)
+    if (items.size >= 2 && preferences.isNotEmpty()) {
+        val suggested = items.mapNotNull { item ->
+            val offer = item.market?.offers?.firstOrNull { it.freshness == "fresh" }
+            if (offer == null || preferenceMatches(item.product, preferences)?.isEmpty() != true) null
+            else item to offer.price
+        }.minByOrNull { it.second }?.first
+        Text(if (suggested == null) stringResource(R.string.recommendation_no_match)
+            else stringResource(R.string.recommendation_price, suggested.name ?: suggested.code), color = Laser)
+    }
     items.forEach { item ->
         DetailCard {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -133,6 +156,10 @@ internal fun CompareDetails(items: List<Result>, onRemove: (Result) -> Unit) {
                 TextButton(onClick = { onRemove(item) }) { Text(stringResource(R.string.remove_compare)) }
             }
             item.product?.quantity?.let { Text(it, color = Soft) }
+            PreferenceMatches(item.product, preferences)
+            item.product?.nutrition?.get("sugar")?.let {
+                Text("${stringResource(R.string.sugars)} · ${stringResource(R.string.grams, it)}", color = Soft)
+            }
             val offer = item.market?.offers?.firstOrNull { it.freshness == "fresh" }
             if (offer == null) {
                 Text(stringResource(R.string.no_fresh_price), color = Soft)
@@ -146,6 +173,14 @@ internal fun CompareDetails(items: List<Result>, onRemove: (Result) -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun PreferenceMatches(product: Product?, preferences: List<String>) {
+    if (preferences.isEmpty()) return
+    val matches = preferenceMatches(product, preferences)
+    if (matches == null) Text(stringResource(R.string.ingredient_unchecked), color = Soft)
+    else if (matches.isNotEmpty()) Text(stringResource(R.string.ingredient_matches, matches.joinToString(", ")), color = Laser)
 }
 
 @Composable

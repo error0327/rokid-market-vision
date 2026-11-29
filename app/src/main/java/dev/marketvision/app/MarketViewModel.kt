@@ -1,9 +1,11 @@
 package dev.marketvision.app
 
+import android.app.Application
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -12,20 +14,28 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MarketViewModel : ViewModel() {
-    private val api = MarketApi(BuildConfig.API_URL)
+class MarketViewModel(application: Application) : AndroidViewModel(application) {
+    private val preferences = application.getSharedPreferences("market_preferences", Context.MODE_PRIVATE)
+    private val api = MarketApi(BuildConfig.API_URL, ProductCache(application))
     private var request: Job? = null
 
     var result by mutableStateOf<Result?>(null)
         private set
     var busy by mutableStateOf(false)
         private set
-    var city by mutableStateOf("")
+    var city by mutableStateOf(preferences.getString("city", "").orEmpty())
         private set
     var cities by mutableStateOf(emptyList<String>())
         private set
     var pinned by mutableStateOf(emptyList<Result>())
         private set
+    var preferencesText by mutableStateOf(preferences.getString("ingredient_preferences", "").orEmpty())
+        private set
+
+    fun saveIngredients(value: String) {
+        preferencesText = value
+        preferences.edit().putString("ingredient_preferences", value).apply()
+    }
 
     fun loadCities() {
         viewModelScope.launch {
@@ -36,6 +46,7 @@ class MarketViewModel : ViewModel() {
     fun changeCity(value: String, language: String) {
         if (city == value) return
         city = value
+        preferences.edit().putString("city", value).apply()
         pinned = emptyList()
         result?.let { lookup(it.code, language) }
     }

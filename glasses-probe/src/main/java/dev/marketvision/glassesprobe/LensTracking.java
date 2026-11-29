@@ -6,7 +6,10 @@ import android.os.SystemClock;
 import android.widget.Button;
 import android.widget.TextView;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 
 final class LensTracking {
     private static final String CALIBRATION = "optical_calibration_v1";
@@ -17,28 +20,33 @@ final class LensTracking {
     private final TextView status;
     private final SharedPreferences preferences;
     private final Handler handler;
+    private final Function<String, String> label;
+    private final Runnable updateControls;
     private final List<HudCalibration.Point> samples = new ArrayList<>(HudCalibration.TARGETS.size());
+    private final Map<String, Track> tracks = new LinkedHashMap<>();
     private HudCalibration calibration;
     private HudCalibration.Geometry geometry;
     private BarcodeProbeAnalyzer.Observation candidate;
     private long candidateAt;
     private String calibrationCode;
     private boolean calibrating;
-    private String trackedCode;
-    private HudCalibration.Point smoothed;
-    private final Runnable expire = this::clearObservation;
+    private record Track(HudCalibration.Point point, long expires) {}
+    private final Runnable expire = this::expireObservations;
 
     LensTracking(LensHudView overlay, Button action, TextView status,
-                 SharedPreferences preferences, Handler handler) {
+                 SharedPreferences preferences, Handler handler, Function<String, String> label,
+                 Runnable updateControls) {
         this.overlay = overlay;
         this.action = action;
         this.status = status;
         this.preferences = preferences;
         this.handler = handler;
+        this.label = label;
+        this.updateControls = updateControls;
         calibration = HudCalibration.decode(preferences.getString(CALIBRATION, null));
     }
 
-    void observe(HudCalibration.Geometry measured, BarcodeProbeAnalyzer.Observation observation) {
+    void observe(HudCalibration.Geometry measured, BarcodeProbeAnalyzer.Read read) {
         if (!measured.valid()) return;
         if (!measured.equals(geometry)) {
             geometry = measured;
@@ -53,10 +61,14 @@ final class LensTracking {
                 status.setText(R.string.scan_aim);
             }
         }
-        if (observation == null || observation.point() == null) return;
-
         if (calibrating) {
-            if (calibrationCode != null && !calibrationCode.equals(observation.code())) return;
+            BarcodeProbeAnalyzer.Observation observation = read.single();
+            if (observation == null || observation.point() == null
+                    || (calibrationCode != null && !calibrationCode.equals(observation.code()))) {
+                candidate = null;
+                action.setEnabled(false);
+                return;
+            }
             candidate = observation;
             candidateAt = SystemClock.elapsedRealtime();
             if (!action.isEnabled()) {
@@ -64,22 +76,38 @@ final class LensTracking {
                 action.requestFocus();
             }
         } else {
-            HudCalibration.Point mapped = calibration.map(observation.point());
-            if (!mapped.inViewport()) {
-                clearObservation();
-                status.setText(R.string.follow_outside);
-                return;
+            long now = SystemClock.elapsedRealtime();
+            boolean wasTracking = !tracks.isEmpty();
+            tracks.entrySet().removeIf(item -> item.getValue().expires() <= now);
+            for (BarcodeProbeAnalyzer.Observation observation : read.confirmed()) {
+                String code = observation.code();
+                HudCalibration.Point point = observation.point();
+                HudCalibration.Point mapped = point == null ? null : calibration.map(point);
+                if (mapped == null || !mapped.inViewport()) {
+                    tracks.remove(code);
+                    continue;
+                }
+                Track previous = tracks.get(code);
+                if (previous == null && tracks.size() >= 2) continue;
+                tracks.put(code, new Track(previous == null ? mapped : previous.point().follow(mapped),
+                    now + OBSERVATION_LIFETIME_MS));
             }
-            boolean alreadyTracking = trackedCode != null;
-            smoothed = observation.code().equals(trackedCode) && smoothed != null
-                ? smoothed.follow(mapped) : mapped;
-            trackedCode = observation.code();
-            overlay.show(smoothed, trackedCode);
-            if (!alreadyTracking) status.setText(R.string.follow_tracking);
+            if (wasTracking != !tracks.isEmpty()) updateTrackingStatus();
+            redraw();
         }
+        scheduleExpiry();
+    }
 
-        handler.removeCallbacks(expire);
-        handler.postDelayed(expire, OBSERVATION_LIFETIME_MS);
+    List<String> codes() {
+        return List.copyOf(tracks.keySet());
+    }
+
+    void redraw() {
+        updateControls.run();
+        if (calibrating || geometry == null) return;
+        var cards = new ArrayList<LensHudView.Tag>(tracks.size());
+        tracks.forEach((code, track) -> cards.add(new LensHudView.Tag(track.point(), label.apply(code))));
+        overlay.showLabels(cards);
     }
 
     void handleAction() {
@@ -136,6 +164,7 @@ final class LensTracking {
         clearObservation();
         action.setText(R.string.follow_set_point);
         showGuide();
+        updateControls.run();
     }
 
     private void showGuide() {
@@ -146,13 +175,36 @@ final class LensTracking {
 
     private void clearObservation() {
         candidate = null;
-        trackedCode = null;
-        smoothed = null;
+        tracks.clear();
         if (calibrating) {
             action.setEnabled(false);
         } else {
             overlay.show(null, null);
             if (geometry != null) status.setText(R.string.scan_aim);
         }
+    }
+
+    private void updateTrackingStatus() {
+        status.setText(tracks.isEmpty() ? R.string.scan_aim : R.string.follow_tracking);
+    }
+
+    private void scheduleExpiry() {
+        handler.removeCallbacks(expire);
+        long next = candidate == null ? Long.MAX_VALUE : candidateAt + OBSERVATION_LIFETIME_MS;
+        for (Track track : tracks.values()) next = Math.min(next, track.expires());
+        if (next != Long.MAX_VALUE) handler.postDelayed(expire, Math.max(1, next - SystemClock.elapsedRealtime()));
+    }
+
+    private void expireObservations() {
+        long now = SystemClock.elapsedRealtime();
+        if (candidate != null && now >= candidateAt + OBSERVATION_LIFETIME_MS) {
+            candidate = null;
+            action.setEnabled(false);
+        }
+        if (tracks.entrySet().removeIf(item -> item.getValue().expires() <= now)) {
+            updateTrackingStatus();
+            redraw();
+        }
+        scheduleExpiry();
     }
 }

@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application' version '8.13.2'
 }
 
+def endpoint = providers.gradleProperty('marketApiUrl').getOrElse('')
+if (endpoint && !(new URI(endpoint).scheme == 'https' && new URI(endpoint).host && !new URI(endpoint).userInfo && !new URI(endpoint).query && !new URI(endpoint).fragment)) {
+    throw new GradleException('marketApiUrl must be an HTTPS base URL without credentials, query or fragment')
+}
+
 android {
     namespace 'dev.marketvision.glassesprobe'
     compileSdk 35
@@ -10,9 +15,16 @@ android {
         applicationId 'dev.marketvision.glassesprobe'
         minSdk 31
         targetSdk 35
-        versionCode 4
-        versionName '0.4.0'
+        versionCode 5
+        versionName '0.5.0'
+        buildConfigField 'String', 'API_URL', groovy.json.JsonOutput.toJson(endpoint)
     }
+    buildTypes {
+        debug {
+            if (!endpoint) buildConfigField 'String', 'API_URL', '"http://10.0.2.2:8765"'
+        }
+    }
+    buildFeatures { buildConfig true }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

@@ -8,14 +8,22 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions;
 import com.google.mlkit.vision.barcode.BarcodeScanning;
 import com.google.mlkit.vision.barcode.common.Barcode;
 import com.google.mlkit.vision.common.InputImage;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executor;
+import java.util.stream.Collectors;
 
 final class BarcodeProbeAnalyzer implements AutoCloseable {
     record Observation(String code, HudCalibration.Point point) {}
+    record Read(List<Observation> confirmed, int distinctCodes) {
+        Observation single() {
+            return distinctCodes == 1 && confirmed.size() == 1 ? confirmed.get(0) : null;
+        }
+    }
 
     interface ResultListener {
-        void onResult(boolean success, Observation confirmed);
+        void onResult(boolean success, Read read);
     }
 
     private final BarcodeScanner scanner = BarcodeScanning.getClient(
@@ -24,7 +32,7 @@ final class BarcodeProbeAnalyzer implements AutoCloseable {
             .build());
     private boolean closed;
     private boolean processing;
-    private String previousCode;
+    private Map<String, Observation> previous = Map.of();
 
     @OptIn(markerClass = ExperimentalGetImage.class)
     void analyze(ImageProxy frame, Executor completionExecutor, ResultListener listener) {
@@ -48,11 +56,12 @@ final class BarcodeProbeAnalyzer implements AutoCloseable {
                         listener.onResult(false, null);
                         return;
                     }
-                    Observation observed = uniqueObservation(task.getResult(), width, height);
-                    String code = observed == null ? null : observed.code();
-                    Observation confirmed = code != null && code.equals(previousCode) ? observed : null;
-                    previousCode = code;
-                    listener.onResult(true, confirmed);
+                    Map<String, Observation> observed = observations(task.getResult(), width, height);
+                    List<Observation> confirmed = observed.entrySet().stream()
+                        .filter(entry -> previous.containsKey(entry.getKey()))
+                        .map(Map.Entry::getValue).collect(Collectors.toList());
+                    previous = observed;
+                    listener.onResult(true, new Read(confirmed, observed.size()));
                 });
         } catch (RuntimeException error) {
             releaseFrame(frame);
@@ -60,24 +69,19 @@ final class BarcodeProbeAnalyzer implements AutoCloseable {
         }
     }
 
-    private Observation uniqueObservation(List<Barcode> detected, int width, int height) {
-        String code = null;
-        HudCalibration.Point point = null;
-        boolean multiple = false;
+    private Map<String, Observation> observations(List<Barcode> detected, int width, int height) {
+        Map<String, Observation> readings = new LinkedHashMap<>();
         for (Barcode item : detected) {
-            String candidate = item.getRawValue();
-            if (candidate == null || candidate.isEmpty()) continue;
-            if (code != null) {
-                if (!code.equals(candidate)) return null;
-                multiple = true;
-            }
-            code = candidate;
+            String code = item.getRawValue();
+            if (code == null || code.isEmpty()) continue;
+            String identity = "00000000000000".substring(Math.min(14, code.length())) + code;
             var box = item.getBoundingBox();
-            if (box != null) {
-                point = new HudCalibration.Point(box.exactCenterX() / width, box.exactCenterY() / height);
-            }
+            HudCalibration.Point point = box == null || readings.containsKey(identity) ? null
+                : new HudCalibration.Point(box.exactCenterX() / width, box.exactCenterY() / height);
+            Observation prior = previous.get(identity);
+            readings.put(identity, new Observation(prior == null ? code : prior.code(), point));
         }
-        return code == null ? null : new Observation(code, multiple ? null : point);
+        return readings;
     }
 
     private void releaseFrame(ImageProxy frame) {

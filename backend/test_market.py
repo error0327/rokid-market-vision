@@ -9,6 +9,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 from backend.domain import barcode, amounts, parse_price_file
+from backend.promotions import parse_promotions
 from backend.store import MarketStore
 from backend import main
 
@@ -77,3 +78,99 @@ class MarketTest(unittest.TestCase):
                                  [("8.00", "fresh"), ("6.00", "stale")])
                 self.assertEqual(client.get("/v1/prices/12345678").status_code, 422)
                 self.assertEqual(client.get("/v1/prices/3017620422003", params={"city": "אשדוד"}).status_code, 503)
+
+    def test_wearable_pairing_separates_phone_and_glasses_credentials(self):
+        branch, rows = parse_price_file(XML)
+        with TemporaryDirectory() as tmp:
+            market = MarketStore(Path(tmp) / "wearable.sqlite")
+            meta = ("Example chain", "Example branch", "חיפה", "", "https://example.org")
+            market.replace(branch, meta, datetime.now(UTC).isoformat(), rows)
+            with patch.object(main, "market", market), patch.dict(
+                "os.environ", {"CHEAPERSAL_API_KEY": ""}
+            ), TestClient(main.app) as client:
+                route = "/v1/wearable"
+                started = client.post(route + "/pairings")
+                self.assertEqual(started.status_code, 201)
+                self.assertEqual(started.headers["Cache-Control"], "no-store")
+                pairing = started.json()
+                glasses = {"Authorization": "Bearer " + pairing["token"]}
+                self.assertFalse(client.get(route + "/session", headers=glasses).json()["paired"])
+                self.assertEqual(client.get(route + "/lookup/3017620422003", headers=glasses).status_code, 401)
+                claim = {"code": pairing["code"], "city": "חיפה", "language": "he"}
+                claimed = client.post(route + "/claim", json=claim)
+                self.assertEqual(claimed.status_code, 200)
+                self.assertEqual(client.post(route + "/claim", json=claim).status_code, 404)
+                phone = {"Authorization": "Bearer " + claimed.json()["token"]}
+                self.assertEqual(client.get(route + "/lookup/3017620422003", headers=phone).status_code, 401)
+                self.assertTrue(client.get(route + "/session", headers=glasses).json()["paired"])
+                lookup = client.get(route + "/lookup/3017620422003", headers=glasses).json()
+                self.assertEqual((lookup["city"], lookup["market"]["offers"][0]["price"]), ("חיפה", "8.00"))
+                self.assertEqual(client.put(route + "/context", headers=glasses, json={"city": ""}).status_code, 401)
+                self.assertEqual(client.put(route + "/context", headers=phone,
+                                            json={"city": "תל אביב", "language": "he"}).status_code, 204)
+                self.assertEqual(client.get(route + "/lookup/3017620422003",
+                                            headers=glasses).json()["market"]["offers"], [])
+                self.assertEqual(client.delete(route + "/session", headers=phone).status_code, 204)
+                self.assertEqual(client.get(route + "/session", headers=glasses).status_code, 401)
+
+    def test_basket_prices_only_use_fresh_snapshots_and_history_keeps_changes(self):
+        branch, rows = parse_price_file(XML)
+        with TemporaryDirectory() as tmp:
+            market = MarketStore(Path(tmp) / "basket.sqlite")
+            now = datetime.now(UTC)
+            meta = ("Example chain", "Example branch", "חיפה", "", "https://example.org")
+            market.replace(branch, meta, (now - timedelta(hours=12)).isoformat(), rows)
+            market.replace(branch, meta, now.isoformat(), [rows[0] | {"price": "7.50"}])
+            market.replace((*branch[:2], "3"), meta, (now - timedelta(days=3)).isoformat(),
+                           [rows[0] | {"price": "1.00"}])
+            with patch.object(main, "market", market), TestClient(main.app) as client:
+                basket = {"city": "חיפה", "items": [{"code": "3017620422003", "quantity": 2},
+                                                      {"code": "036000291452", "quantity": 1}]}
+                quotes = client.post("/v1/basket/quote", json=basket).json()["branches"]
+                self.assertEqual(len(quotes), 1)
+                self.assertEqual(quotes[0]["total"], "15.00")
+                self.assertEqual(quotes[0]["missing"], ["00036000291452"])
+                prices = client.get("/v1/history/3017620422003", params={"city": "חיפה"}).json()["entries"]
+                self.assertEqual([point["price"] for point in prices], ["7.50", "8.00", "1.00"])
+
+    def test_location_filters_official_offers_by_verified_branch_coordinates(self):
+        branch, rows = parse_price_file(XML)
+        with TemporaryDirectory() as tmp:
+            market = MarketStore(Path(tmp) / "location.sqlite")
+            location_file = Path(tmp) / "branches.csv"
+            location_file.write_text(
+                "branch_id,latitude,longitude,source_url\n"
+                f"{':'.join(branch)},32.8,34.98,https://example.org/branch\n",
+                encoding="utf-8",
+            )
+            meta = ("Example chain", "Example branch", "חיפה", "", "https://example.org")
+            market.replace(branch, meta, datetime.now(UTC).isoformat(), rows)
+            with patch.object(main, "market", market), patch.dict(
+                "os.environ", {"MARKET_BRANCH_COORDINATES": str(location_file)}
+            ), TestClient(main.app) as client:
+                close = {"code": "3017620422003", "latitude": 32.8, "longitude": 34.98}
+                exact = client.post("/v1/prices/nearby", json=close).json()
+                self.assertEqual(exact["offers"][0]["distance_km"], 0)
+                self.assertEqual(client.post("/v1/prices/nearby", json=close | {"latitude": 31}).json()["offers"], [])
+
+    def test_official_promotion_terms_do_not_replace_regular_price(self):
+        _, rows = parse_price_file(XML)
+        now = datetime.now(UTC)
+        promo = f"""<Root><ChainID>7290027600007</ChainID><SubChainID>001</SubChainID><StoreID>2</StoreID>
+        <Promotions><Promotion><PromotionID>7</PromotionID><PromotionDescription>Member bundle</PromotionDescription>
+        <PromotionStartDateTime>{(now - timedelta(days=1)).isoformat()}</PromotionStartDateTime>
+        <PromotionEndDateTime>{(now + timedelta(days=1)).isoformat()}</PromotionEndDateTime>
+        <ClubID>5</ClubID><PromotionItems><PromotionItem><ItemCode>3017620422003</ItemCode>
+        <ItemType>1</ItemType><MinQty>2</MinQty></PromotionItem></PromotionItems></Promotion></Promotions>
+        </Root>""".encode()
+        branch, promotions = parse_promotions(promo)
+        with TemporaryDirectory() as tmp:
+            market = MarketStore(Path(tmp) / "promo.sqlite")
+            meta = ("Example", "Branch", "חיפה", "", "https://example.org")
+            market.replace(branch, meta, now.isoformat(), rows)
+            market.replace_promotions(branch, now.isoformat(), promotions)
+            offer = market.lookup(barcode("3017620422003"), "")[0]
+            self.assertEqual(offer["price"], "8.00")
+            self.assertEqual(offer["promotion"], "Member bundle")
+            self.assertTrue(offer["promotion_requires_club"])
+            self.assertEqual(offer["promotion_min_quantity"], "2")

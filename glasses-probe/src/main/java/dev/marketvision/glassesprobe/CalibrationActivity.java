@@ -1,7 +1,10 @@
 package dev.marketvision.glassesprobe;
 
 import android.Manifest;
+import android.app.AlertDialog;
+import android.content.Context;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -27,6 +30,9 @@ import androidx.camera.core.ImageProxy;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
+import androidx.activity.result.ActivityResultLauncher;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 
@@ -38,6 +44,9 @@ public final class CalibrationActivity extends ComponentActivity {
     private static final int DEFAULT_POSITION_STEPS = -2;
     private static final int STEP_PERCENT = 3;
     private static final int TRAVEL_PERCENT = MAX_POSITION_STEPS * STEP_PERCENT;
+    private static final String UI_PREFERENCES = "market_ui";
+    private static final String UI_LANGUAGE = "language";
+    private static final List<String> LANGUAGES = List.of("", "en", "he", "ar", "ru");
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private ProcessCameraProvider provider;
@@ -53,8 +62,17 @@ public final class CalibrationActivity extends ComponentActivity {
     private LinearLayout followActions;
     private Button follow;
     private Button align;
+    private Button details;
+    private Button pairPhone;
+    private Button language;
     private CalibrationMarks marks;
     private LensTracking lensTracking;
+    private WearableSession wearable;
+    private LensMarket market;
+    private LensVoice voice;
+    private ActivityResultLauncher<String> voicePermission;
+    private List<String> voiceCodes = List.of();
+    private boolean pairing;
     private LinearLayout adjustments;
     private Button settings;
     private Button up;
@@ -86,6 +104,18 @@ public final class CalibrationActivity extends ComponentActivity {
     private int frameHeight;
 
     @Override
+    protected void attachBaseContext(Context context) {
+        String selected = context.getSharedPreferences(UI_PREFERENCES, MODE_PRIVATE).getString(UI_LANGUAGE, "");
+        if (selected == null || selected.isEmpty()) {
+            super.attachBaseContext(context);
+        } else {
+            var configuration = new Configuration(context.getResources().getConfiguration());
+            configuration.setLocale(Locale.forLanguageTag(selected));
+            super.attachBaseContext(context.createConfigurationContext(configuration));
+        }
+    }
+
+    @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
@@ -96,6 +126,10 @@ public final class CalibrationActivity extends ComponentActivity {
         var permission = registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
             if (granted) startCamera(pendingMode);
             else status.setText(R.string.camera_denied);
+        });
+        voicePermission = registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+            if (granted) voice.listen();
+            else status.setText(R.string.voice_denied);
         });
 
         LinearLayout screen = new LinearLayout(this);
@@ -139,6 +173,13 @@ public final class CalibrationActivity extends ComponentActivity {
         followActions = controls(layout);
         follow = control(followActions, R.string.follow_start, () -> toggleCamera(CameraMode.FOLLOW, requestPermission));
         align = control(followActions, R.string.follow_calibrate, () -> lensTracking.handleAction());
+        details = control(followActions, R.string.market_details, this::showMarketDetails);
+        details.setOnLongClickListener(view -> {
+            requestVoice(lensTracking.codes());
+            return true;
+        });
+        pairPhone = control(followActions, R.string.pair_phone, this::pairPhone);
+        language = control(followActions, R.string.language_setting, this::chooseLanguage);
 
         adjustments = controls(layout);
         up = control(adjustments, R.string.position_up, () -> changePosition(positionSteps - 1));
@@ -160,7 +201,11 @@ public final class CalibrationActivity extends ComponentActivity {
         root.addView(screen, new FrameLayout.LayoutParams(-1, -1));
         LensHudView overlay = new LensHudView(this);
         root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
-        lensTracking = new LensTracking(overlay, align, status, getPreferences(MODE_PRIVATE), mainHandler);
+        wearable = new WearableSession(getPreferences(MODE_PRIVATE), mainHandler);
+        voice = new LensVoice(this, mainHandler, this::handleVoiceCommand, status::setText);
+        market = new LensMarket(this, wearable, () -> lensTracking.redraw());
+        lensTracking = new LensTracking(overlay, align, status, getPreferences(MODE_PRIVATE), mainHandler,
+            market::label, this::updateMarketControls);
         updatePosition();
         updateCameraControls();
         setContentView(root);
@@ -194,8 +239,130 @@ public final class CalibrationActivity extends ComponentActivity {
 
     @Override
     protected void onPause() {
+        voice.pause();
+        if (pairing) cancelPairing();
         stopCamera(R.string.camera_off);
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        wearable.close();
+        voice.close();
+        super.onDestroy();
+    }
+
+    private void pairPhone() {
+        if (pairing) {
+            cancelPairing();
+            status.setText(R.string.camera_off);
+            return;
+        }
+        if (wearable.isPaired()) {
+            new AlertDialog.Builder(this)
+                .setMessage(R.string.pair_disconnect_message)
+                .setPositiveButton(R.string.pair_disconnect, (dialog, button) -> {
+                    pairPhone.setEnabled(false);
+                    wearable.disconnect(success -> {
+                        pairPhone.setEnabled(true);
+                        if (success) market.reset();
+                        status.setText(success ? R.string.pair_disconnected : R.string.market_unavailable);
+                        updateCameraControls();
+                    });
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+            return;
+        }
+        pairing = true;
+        updateCameraControls();
+        pairPhone.requestFocus();
+        status.setText(R.string.pair_starting);
+        wearable.start(new WearableSession.PairListener() {
+            @Override
+            public void code(String pairingCode) {
+                status.setText(getString(R.string.pair_waiting, pairingCode));
+            }
+
+            @Override
+            public void finished(int message) {
+                pairing = false;
+                market.reset();
+                updateCameraControls();
+                status.setText(message);
+            }
+        });
+    }
+
+    private void cancelPairing() {
+        pairing = false;
+        wearable.cancel();
+        updateCameraControls();
+    }
+
+    private void chooseLanguage() {
+        var settings = getSharedPreferences(UI_PREFERENCES, MODE_PRIVATE);
+        int selected = LANGUAGES.indexOf(settings.getString(UI_LANGUAGE, ""));
+        CharSequence[] choices = {getString(R.string.language_system), "English", "עברית", "العربية", "Русский"};
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.language_setting)
+            .setSingleChoiceItems(choices, selected, (dialog, index) -> {
+                dialog.dismiss();
+                if (index != selected) {
+                    settings.edit().putString(UI_LANGUAGE, LANGUAGES.get(index)).apply();
+                    recreate();
+                }
+            }).setNegativeButton(android.R.string.cancel, null).show();
+    }
+
+    private void showMarketDetails() {
+        showMarketDetails(lensTracking.codes(), false);
+    }
+
+    private void showMarketDetails(List<String> codes, boolean spoken) {
+        if (codes.isEmpty()) return;
+        var dialog = new AlertDialog.Builder(this)
+            .setTitle(codes.size() == 1 ? R.string.market_details : R.string.market_compare)
+            .setMessage(R.string.market_loading_details)
+            .setPositiveButton(R.string.position_done, null)
+            .setNeutralButton(R.string.voice_action, (ignored, button) -> requestVoice(codes))
+            .show();
+        market.details(codes, result -> {
+            if (!dialog.isShowing()) return;
+            dialog.setMessage(result);
+            if (spoken) voice.speak(result.substring(0, Math.min(result.length(), 360)));
+        });
+    }
+
+    private void requestVoice(List<String> codes) {
+        voiceCodes = codes;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            voice.listen();
+        } else {
+            voicePermission.launch(Manifest.permission.RECORD_AUDIO);
+        }
+    }
+
+    private void handleVoiceCommand(LensVoice.Command command) {
+        var live = lensTracking.codes();
+        var codes = live.isEmpty() ? voiceCodes : live;
+        switch (command) {
+            case COMPARE -> showMarketDetails(codes, true);
+            case CHEAPEST -> {
+                if (codes.isEmpty()) {
+                    status.setText(R.string.voice_no_result);
+                } else {
+                    market.cheapest(codes.get(0), result -> {
+                        if (!isFinishing() && hasWindowFocus()) {
+                            status.setText(result);
+                            voice.speak(result);
+                        }
+                    });
+                }
+            }
+            case REPEAT -> voice.repeat();
+            case STOP -> stopCamera(R.string.camera_off);
+        }
     }
 
     private TextView text(int sizeSp) {
@@ -343,7 +510,7 @@ public final class CalibrationActivity extends ComponentActivity {
             int width = frameWidth;
             int height = frameHeight;
             int rotation = frame.getImageInfo().getRotationDegrees();
-            barcodeAnalyzer.analyze(frame, completionExecutor, (success, observation) -> {
+            barcodeAnalyzer.analyze(frame, completionExecutor, (success, read) -> {
                 if (token != session) return;
                 if (!success) {
                     stopCamera(R.string.scan_error);
@@ -351,9 +518,10 @@ public final class CalibrationActivity extends ComponentActivity {
                 }
                 if (mode == CameraMode.FOLLOW) {
                     lensTracking.observe(new HudCalibration.Geometry(
-                        width, height, rotation, viewportWidth, viewportHeight), observation);
+                        width, height, rotation, viewportWidth, viewportHeight), read);
                 } else {
                     frames++;
+                    BarcodeProbeAnalyzer.Observation observation = read.single();
                     if (observation != null && firstBarcode == null) {
                         firstBarcode = observation.code();
                         firstReadDelay = SystemClock.elapsedRealtime() - startedAt - firstFrameDelay;
@@ -382,22 +550,39 @@ public final class CalibrationActivity extends ComponentActivity {
 
     private void updateCameraControls() {
         boolean following = mode == CameraMode.FOLLOW;
-        actions.setVisibility(editingPosition || following ? View.GONE : View.VISIBLE);
+        actions.setVisibility(editingPosition || following || pairing ? View.GONE : View.VISIBLE);
         followActions.setVisibility(!editingPosition && (following || mode == CameraMode.OFF) ? View.VISIBLE : View.GONE);
         adjustments.setVisibility(editingPosition ? View.VISIBLE : View.GONE);
-        marks.setVisibility(following ? View.INVISIBLE : View.VISIBLE);
+        marks.setVisibility(following || pairing ? View.INVISIBLE : View.VISIBLE);
         align.setVisibility(following ? View.VISIBLE : View.GONE);
+        follow.setVisibility(pairing ? View.GONE : View.VISIBLE);
         follow.setText(following ? R.string.follow_stop : R.string.follow_start);
+        pairPhone.setVisibility(mode == CameraMode.OFF ? View.VISIBLE : View.GONE);
+        language.setVisibility(mode == CameraMode.OFF && !pairing ? View.VISIBLE : View.GONE);
+        pairPhone.setText(pairing ? R.string.pair_cancel
+            : wearable.isPaired() ? R.string.pair_manage : R.string.pair_phone);
         toggle.setEnabled(mode != CameraMode.BARCODE);
         toggle.setText(mode == CameraMode.FRAMES ? R.string.camera_stop : R.string.camera_start);
         scan.setEnabled(mode != CameraMode.FRAMES);
         scan.setText(mode == CameraMode.BARCODE ? R.string.scan_stop : R.string.scan_start);
+        updateMarketControls();
+    }
+
+    private void updateMarketControls() {
+        boolean available = mode == CameraMode.FOLLOW && wearable.isPaired();
+        int visibility = available ? View.VISIBLE : View.GONE;
+        if (details.getVisibility() != visibility) details.setVisibility(visibility);
+        int codes = available ? lensTracking.codes().size() : 0;
+        if (details.isEnabled() != (codes > 0)) details.setEnabled(codes > 0);
+        int text = codes > 1 ? R.string.market_compare : R.string.market_details;
+        if (!details.getText().equals(getString(text))) details.setText(text);
     }
 
     private void stopCamera(int message) {
         ++session;
         mainHandler.removeCallbacksAndMessages(null);
         lensTracking.stop();
+        market.reset();
         mode = CameraMode.OFF;
         if (analysis != null) {
             analysis.clearAnalyzer();

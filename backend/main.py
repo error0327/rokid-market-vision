@@ -4,11 +4,15 @@ from decimal import Decimal
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 
+from backend.basket import Basket, quote
 from backend.domain import barcode
+from backend.geography import Near, distance, stations
 from backend.providers import cache_window, cheapersal, food_facts
 from backend.store import MarketStore
+from backend.vision import analyze, image_request
+from backend.wearable import PairClaim, ShoppingContext, WearableStore, credential
 
 app = FastAPI(title="Market Vision API", version="0.1.0")
 market = MarketStore(Path(os.getenv("MARKET_DB", "var/market.sqlite")))
@@ -62,6 +66,14 @@ def prices(code: str, city: str = Query("", max_length=80)):
     if source == "official":
         offers = market.lookup(normalized, city)
 
+    result = fresh_offers(offers, source)
+    if upstream_failed and not result:
+        raise HTTPException(503, "Price provider unavailable")
+    covered = {row["branch_key"] for row in market.coverage() if not city or row["city"] == city}
+    return {"offers": result[:50], "matched_branches": len(result), "coverage": len(covered), "source": source}
+
+
+def fresh_offers(offers, source):
     now = datetime.now(UTC)
     result = []
     for offer in offers:
@@ -73,7 +85,110 @@ def prices(code: str, city: str = Query("", max_length=80)):
         result.append(offer | {"freshness": freshness, "source": source})
     result.sort(key=lambda row: ({"fresh": 0, "unknown": 1, "stale": 2}[row["freshness"]],
                                  Decimal(row["price"]), row["branch_id"]))
-    if upstream_failed and not result:
-        raise HTTPException(503, "Price provider unavailable")
-    covered = {row["branch_key"] for row in market.coverage() if not city or row["city"] == city}
-    return {"offers": result[:50], "matched_branches": len(result), "coverage": len(covered), "source": source}
+    return result
+
+
+@app.middleware("http")
+async def prevent_wearable_caching(request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/v1/wearable/") or request.url.path in (
+            "/v1/packaging/analyze", "/v1/prices/nearby"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.post("/v1/wearable/pairings", status_code=201)
+def create_pairing():
+    return WearableStore(market).start()
+
+
+@app.post("/v1/wearable/claim")
+def claim_pairing(pairing: PairClaim, authorization: str | None = Header(None)):
+    return WearableStore(market).claim(pairing, credential(authorization, required=False))
+
+
+@app.get("/v1/wearable/session")
+def wearable_session(authorization: str | None = Header(None)):
+    context = WearableStore(market).context(credential(authorization), allow_pending=True)
+    return {"paired": context is not None}
+
+
+@app.put("/v1/wearable/context", status_code=204)
+def update_context(context: ShoppingContext, authorization: str | None = Header(None)):
+    WearableStore(market).update(credential(authorization), context)
+    return Response(status_code=204)
+
+
+@app.delete("/v1/wearable/session", status_code=204)
+def revoke_session(authorization: str | None = Header(None)):
+    WearableStore(market).revoke(credential(authorization))
+    return Response(status_code=204)
+
+
+@app.get("/v1/wearable/lookup/{code}")
+def wearable_lookup(code: str, details: bool = False, authorization: str | None = Header(None)):
+    context = WearableStore(market).context(credential(authorization))
+    verified_code(code)
+    try:
+        market_result = prices(code, context.city)
+    except HTTPException as error:
+        if error.status_code != 503:
+            raise
+        market_result = None
+    facts = None
+    facts_status = "skipped"
+    if details:
+        try:
+            facts = product(code, context.language)
+            facts_status = "found"
+        except HTTPException as error:
+            if error.status_code not in (404, 503):
+                raise
+            facts_status = "missing" if error.status_code == 404 else "unavailable"
+    if market_result is not None:
+        market_result["offers"] = market_result["offers"][:8]
+    return {"code": code, "city": context.city, "market": market_result,
+            "product": facts, "product_status": facts_status}
+
+
+@app.get("/v1/history/{code}")
+def price_history(code: str, city: str = Query("", max_length=80)):
+    return {"entries": market.history(verified_code(code), city.strip()), "source": "official"}
+
+
+@app.post("/v1/basket/quote")
+def basket_quote(basket: Basket):
+    items = {}
+    for item in basket.items:
+        code = verified_code(item.code)
+        if code in items:
+            raise HTTPException(422, "Duplicate basket GTIN")
+        items[code] = item.quantity
+    return quote(market, items, basket.city.strip(), FRESH_FOR)
+
+
+@app.post("/v1/packaging/analyze")
+async def package_analysis(request: Request):
+    return await analyze(await image_request(request))
+
+
+@app.post("/v1/prices/nearby")
+def nearby_prices(search: Near):
+    code = verified_code(search.code)
+    try:
+        coordinates = stations()
+    except (OSError, ValueError, KeyError):
+        raise HTTPException(503, "Branch coordinates unavailable") from None
+    if not coordinates:
+        raise HTTPException(503, "Branch coordinates unavailable")
+    distances = {}
+    for row in market.coverage():
+        branch = row["branch_key"]
+        if branch in coordinates:
+            km = distance(search.latitude, search.longitude, *coordinates[branch])
+            if km <= search.radius_km:
+                distances[branch] = km
+    offers = [offer | {"distance_km": round(distances[offer["branch_id"]], 2)}
+              for offer in fresh_offers(market.lookup(code, ""), "official")
+              if offer["branch_id"] in distances]
+    return {"offers": offers[:50], "coverage": len(distances), "matched_branches": len(offers), "source": "official"}

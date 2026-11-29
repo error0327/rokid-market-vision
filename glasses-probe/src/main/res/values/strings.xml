@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">Market Vision RV101 Probe</string>
-    <string name="title">RV101 calibration</string>
+    <string name="app_name">Market Vision · Rokid</string>
+    <string name="title">Market Vision</string>
     <string name="viewport">Viewport %1$d × %2$d px</string>
     <string name="settings">Settings</string>
     <string name="position_label">Display position · %1$+d%%</string>
@@ -20,7 +20,6 @@
     <string name="follow_set_point">Set point</string>
     <string name="follow_guide">Align barcode center with cross %1$d/%2$d\nKeep the same barcode and distance</string>
     <string name="follow_tracking">Following barcode</string>
-    <string name="follow_outside">Barcode outside HUD</string>
     <string name="follow_move">Move the barcode to the new cross</string>
     <string name="follow_retry_calibration">Use three different points. Start at cross 1.</string>
     <string name="camera_off">Camera off</string>
@@ -31,8 +30,52 @@
     <string name="camera_denied">Camera permission denied</string>
     <string name="camera_unavailable">Camera unavailable</string>
     <string name="camera_timed_out">No frames in 10 seconds</string>
+    <string name="pair_phone">Pair phone</string>
+    <string name="pair_manage">Phone connection</string>
+    <string name="pair_cancel">Cancel pairing</string>
+    <string name="pair_starting">Requesting pairing code…</string>
+    <string name="pair_waiting">Open Rokid setup on your phone\nCode %1$s</string>
+    <string name="pair_success">Phone paired</string>
+    <string name="pair_expired">Code expired. Pair again.</string>
+    <string name="pair_disconnect">Disconnect</string>
+    <string name="pair_disconnect_message">Disconnect this phone session?</string>
+    <string name="pair_disconnected">Phone disconnected</string>
+    <string name="market_unavailable">Market service unavailable</string>
+    <string name="market_details">Details</string>
+    <string name="market_compare">Compare</string>
+    <string name="market_loading_details">Loading product and prices…</string>
+    <string name="market_searching">Looking up %1$s…</string>
+    <string name="market_lookup_failed">Lookup unavailable · %1$s</string>
+    <string name="market_no_fresh">No recent price · %1$s</string>
+    <string name="market_tag">%1$s · %2$s</string>
+    <string name="market_fresh">Published recently</string>
+    <string name="market_stale">Stale price</string>
+    <string name="market_time_unknown">Price date unknown</string>
+    <string name="market_official">Official retailer file</string>
+    <string name="market_published">Published %1$s</string>
+    <string name="market_updated">Item updated %1$s</string>
+    <string name="market_promo">Promotion %1$s</string>
+    <string name="market_no_offers">No offers in the selected area</string>
+    <string name="market_facts">Product facts · Open Food Facts</string>
+    <string name="market_ingredients">Ingredients %1$s</string>
+    <string name="market_allergens">Reported allergens %1$s</string>
+    <string name="market_traces">Reported traces %1$s</string>
+    <string name="market_nutrition">Nutrition per 100 g or ml</string>
+    <string name="market_allergen_unknown">Allergen information unknown</string>
     <style name="ProbeTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#000000</item>
         <item name="android:colorAccent">#82FFA8</item>
     </style>
+    <string name="voice_action">Speak</string>
+    <string name="voice_unavailable">On-device speech unavailable</string>
+    <string name="voice_denied">Microphone permission denied</string>
+    <string name="voice_listening">Listening for a command…</string>
+    <string name="voice_unrecognized">Try compare, cheapest, repeat or stop</string>
+    <string name="voice_no_result">No recent result to read</string>
+    <string name="voice_price">%1$s at %2$s, %3$s</string>
+    <string name="unit_100g">%1$s per 100 g</string>
+    <string name="unit_kg">%1$s per kg</string>
+    <string name="unit_l">%1$s per liter</string>
+    <string name="language_setting">Display language</string>
+    <string name="language_system">System language</string>
 </resources>

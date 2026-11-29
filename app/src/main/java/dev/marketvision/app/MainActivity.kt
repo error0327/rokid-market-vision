@@ -219,6 +219,9 @@ private fun MarketScreen(model: MarketViewModel = viewModel()) {
                     busy = busy,
                 )
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                GlassesSetup(model.city, language)
+                BasketPanel(selected.takeUnless { busy }, model.city)
+                PackagingTools(language)
                 Button(modifier = Modifier.fillMaxWidth(), enabled = !busy,
                     onClick = { openCamera(CaptureMode.Live) }) { Text(stringResource(R.string.live_hud)) }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -265,7 +268,7 @@ private fun MarketScreen(model: MarketViewModel = viewModel()) {
                         }
                     }
                     if (page == Page.Compare) {
-                        CompareDetails(model.pinned, onRemove = model::togglePin)
+                        CompareDetails(model.pinned, preferenceTerms(model.preferencesText), onRemove = model::togglePin)
                     } else if (selected != null && !busy) {
                         val pinned = model.pinned.any { it.code.padStart(14, '0') == selected.code.padStart(14, '0') }
                         if (selected.name != null) {
@@ -274,8 +277,16 @@ private fun MarketScreen(model: MarketViewModel = viewModel()) {
                             }
                         }
                         when (page) {
-                            Page.Prices -> PriceDetails(selected.market, model.city)
-                            Page.Product -> ProductDetails(selected)
+                            Page.Prices -> {
+                                PriceDetails(selected.market, model.city)
+                                NearbyPrices(selected.code)
+                                WatchPrice(selected, model.city)
+                                PriceHistory(selected.code, model.city)
+                            }
+                            Page.Product -> {
+                                IngredientPreferences(model.preferencesText, model::saveIngredients)
+                                ProductDetails(selected, preferenceTerms(model.preferencesText))
+                            }
                             Page.Compare -> Unit
                         }
                     }

@@ -12,13 +12,17 @@ flowchart LR
     Retailers["Official Stores and PriceFull files"] --> Importer["Import command"]
     Importer --> SQLite
     Android --> HUD["Monochrome HUD simulator"]
+    Android --> Pair["One-time pairing and shopping context"]
+    Pair --> API
+    Glasses["Native RV101 app"] --> API
+    Glasses --> Lens["Local tracking and lenses"]
 ```
 
 ## Android
 
 CameraX limits analysis to the camera view and passes frames to a bundled ML Kit barcode model. Accepted retail formats are EAN-8, EAN-13, UPC-A and ITF-14. Scan and manual input undergo checksum validation. A comparison can hold four products in memory. A city change clears the comparison so price data collected for different localities stays separate. The simulator uses a fixed aspect ratio and the phone details can scroll independently.
 
-The app has no location or microphone permission. It sends GTIN, selected city and product lookup language to the backend. It releases captured frames after local processing and does not upload photos. Debug HTTP is scoped to the emulator host alias. A hosted API needs HTTPS, access controls, request quotas and suitable provider contact configuration before enabling a paid key.
+The phone sends GTIN, selected city and product lookup language to the backend. It requests approximate location only for an explicit nearby search, and rounds coordinates before sending them in the request body. The app keeps offline product facts in a bounded SQLite cache, with a saved date shown on fallback. Barcodes and local packaging text recognition release their images on the device. Optional cloud packaging analysis requires HTTPS, a private access credential and consent for that photo. The backend passes the resized JPEG to the configured vision provider and returns a separately labelled reading. The reading cannot supply verified prices or overwrite sourced product facts.
 
 ## Live product HUD
 
@@ -26,7 +30,9 @@ The phone prototype uses CameraX's `MlKitAnalyzer` with view-referenced coordina
 
 Market lookups run separately from camera analysis. A live session keeps at most two requests in flight and a 32-entry cache with short expiry. Labels show a regular price only when the backend reports a recent publication. Tapping a label opens the full product and price details. The app uploads neither camera frames nor bounding boxes.
 
-The native RV101 probe maps a single unambiguous barcode center from ML Kit's rotation-adjusted image coordinates to the full Android viewport. Three guided alignments fit a 2D affine transform at the wearer's chosen distance. The transform is saved with the frame size, rotation and viewport dimensions. Each confirmed decode updates the marker with light smoothing, and the marker expires 400 ms after the last confirmed position. The panel's saved vertical offset is independent of optical calibration. The offline probe displays the decoded number and requires the barcode to remain visible. Physical tests will measure parallax and alignment error before using the transform for prices. [CameraX ML Kit Analyzer reference](https://developer.android.com/reference/kotlin/androidx/camera/mlkit/vision/MlKitAnalyzer) · [Rokid SDK guide](https://kr.rokid.com/43)
+The native RV101 app maps up to two distinct, unambiguous barcode centers from rotation-adjusted image coordinates to the full Android viewport. Three guided alignments fit a 2D affine transform at the wearer's chosen distance. The transform is saved with the frame size, rotation and viewport dimensions. Each confirmed decode updates a marker with light smoothing. A marker expires 400 ms after the last confirmed position. The saved panel position remains independent of optical calibration. Physical tests still need to measure parallax and placement error. [CameraX ML Kit Analyzer reference](https://developer.android.com/reference/kotlin/androidx/camera/mlkit/vision/MlKitAnalyzer) · [Rokid SDK guide](https://kr.rokid.com/43)
+
+The phone claims a short-lived code displayed in the lenses. The backend stores hashes of separate phone and glasses session credentials. The phone credential controls area, language and revocation. The glasses credential authorizes wearable lookups. Both apps connect to the same backend. The RV101 needs Wi‑Fi or an internet-connected hotspot for prices. No phone background gateway or camera upload is required. The wearable moves labels from local detections, queries at most two label lookups concurrently and caches results briefly. It falls back to the barcode when unpaired and labels missing, unavailable or nonrecent prices explicitly. Push-to-talk uses the Android on-device recognizer and a local speech voice when available.
 
 ## API and storage
 
@@ -36,11 +42,17 @@ The native RV101 probe maps a single unambiguous barcode center from ML Kit's ro
 | `GET /v1/cities` | Localities in the official branch cache |
 | `GET /v1/products/{barcode}?lang=he` | Open Food Facts record with source and edit time |
 | `GET /v1/prices/{barcode}?city=תל+אביב` | Published regular prices in ILS, sorted by recency then price |
+| `POST /v1/prices/nearby` | Official prices within a radius of verified branch coordinates |
+| `GET /v1/history/{barcode}` | Dated observations of official regular prices |
+| `POST /v1/basket/quote` | Fresh regular-price branch totals, with missing items identified |
+| `POST /v1/wearable/pairings`, `POST /v1/wearable/claim` | One-time companion pairing |
+| `GET /v1/wearable/lookup/{barcode}` | Session-scoped price and optional product facts for the glasses |
+| `POST /v1/packaging/analyze` | Optional authenticated, consented OCR assistance and translation |
 
-SQLite stores branch identity and regular price rows keyed by normalized 14-digit GTIN. A full branch refresh is atomic and a newer snapshot cannot be replaced by an older one. The importer checks the XML branch identity against the filename. It uses a bounded XML download and disallows entity expansion.
+SQLite stores branch identity and regular price rows keyed by normalized 14-digit GTIN. A full branch refresh is atomic and a newer snapshot cannot be replaced by an older one. Each confirmed price change is recorded by branch, barcode and publication time. The importer checks the XML chain and branch identity against the filename. Full promotion files are stored separately and attach current published terms to offers without entering the regular price ranking or basket totals.
 
 Snapshots up to 36 hours old are labelled recent. This is a UI threshold. Item price change time is reported separately. Stale and unknown offers stay visible with a status label. Savings uses only recent regular offers for the exact barcode and area. Cheapersal returns the regular offer and can show published promotion terms separately. The API distinguishes unmatched barcodes and unavailable upstreams.
 
 Normalized prices use source-declared measurements. The importer cross-checks a package amount against the declared unit price when both are available. Missing or ambiguous measures stay blank. Missing ingredients, nutrition, allergens and timestamps remain unknown. Product records stay separate from market data.
 
-PostgreSQL can replace the SQLite snapshot store for historical queries and concurrent ingestion. Room is reserved for offline Android facts and user preferences. Use adapters to keep Rokid, vision and speech SDKs separate from barcode, price and product contracts.
+PostgreSQL can replace the SQLite store for production-scale ingestion and history. The phone keeps the basket, ingredient preferences and price watches locally. An opt-in periodic job checks for new lows within each saved area and uses recently published regular offers. Android battery and network policy control when the job runs.
