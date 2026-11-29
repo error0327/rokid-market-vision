@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -33,6 +34,7 @@ private const val GLASSES_PACKAGE = "dev.marketvision.glassesprobe"
 private const val GLASSES_HOME = "$GLASSES_PACKAGE.CalibrationActivity"
 private const val GLASSES_SETUP = "$GLASSES_PACKAGE.RokidSetupEntryActivity"
 private const val GLASSES_MIN_VERSION = 6L
+private const val INSTALL_LOG = "MarketRokidInstall"
 
 @RequiresApi(31)
 internal class RokidInstaller(private val app: Application) : AndroidViewModel(app) {
@@ -58,7 +60,7 @@ internal class RokidInstaller(private val app: Application) : AndroidViewModel(a
     private var glassesReady = false
     private var installedThisTime = false
 
-    fun begin(activity: Activity, action: Action, reauthorize: Boolean = false) {
+    fun begin(activity: Activity, action: Action) {
         if (stage != null) return
         lastAction = action
         closeLink()
@@ -72,11 +74,7 @@ internal class RokidInstaller(private val app: Application) : AndroidViewModel(a
                 mutableState.value = State(R.string.rokid_install_hi_required)
                 return
             }
-            val previous = preferences.getString("authorization", null)
-            if (!reauthorize && !previous.isNullOrBlank()) {
-                prepare(previous)
-                return
-            }
+            // Let Rokid restore the approval and its host context together, including after a phone app update.
             preferences.edit().remove("authorization").apply()
             advance(Stage.AUTH, R.string.rokid_install_authorize, 90_000)
             val previousApproval = AuthorizationHelper.requestAuthorization(
@@ -88,7 +86,7 @@ internal class RokidInstaller(private val app: Application) : AndroidViewModel(a
         }
     }
 
-    fun authorizeAgain(activity: Activity) = begin(activity, lastAction, reauthorize = true)
+    fun authorizeAgain(activity: Activity) = begin(activity, lastAction)
 
     fun authorized(resultCode: Int, data: Intent?) {
         if (stage != Stage.AUTH) return
@@ -98,7 +96,6 @@ internal class RokidInstaller(private val app: Application) : AndroidViewModel(a
             finish(R.string.rokid_install_auth_failed, reauthorize = true)
             return
         }
-        preferences.edit().putString("authorization", token).apply()
         prepare(token)
     }
 
@@ -140,7 +137,7 @@ internal class RokidInstaller(private val app: Application) : AndroidViewModel(a
         }
     }
 
-    private fun connect(token: String) {
+    private fun connect(token: String, retryAllowed: Boolean = true) {
         advance(Stage.CONNECT, R.string.rokid_install_connecting, 25_000)
         serviceReady = false
         glassesReady = false
@@ -152,9 +149,11 @@ internal class RokidInstaller(private val app: Application) : AndroidViewModel(a
             current.configCXRSession(settings)
             current.setCXRLinkCbk(object : ICXRLinkCbk {
                 override fun onCXRLConnected(isConnected: Boolean) = deliver(current) {
+                    Log.d(INSTALL_LOG, "Rokid service connected=$isConnected")
                     serviceReady = isConnected
                     if (!isConnected) {
-                        finish(R.string.rokid_install_link_failed, reauthorize = true)
+                        if (stage == Stage.CONNECT) retryConnection(token, retryAllowed)
+                        else finish(R.string.rokid_install_link_lost, reauthorize = true)
                     } else {
                         glassesReady = glassesReady || runCatching { current.isGlassBtConnected() }.getOrDefault(false)
                         beginTransferWhenReady(current)
@@ -162,9 +161,9 @@ internal class RokidInstaller(private val app: Application) : AndroidViewModel(a
                 }
 
                 override fun onGlassBtConnected(isConnected: Boolean) = deliver(current) {
+                    Log.d(INSTALL_LOG, "Glasses Bluetooth connected=$isConnected")
                     glassesReady = isConnected
                     if (isConnected) beginTransferWhenReady(current)
-                    else if (stage == Stage.QUERY || stage == Stage.OPEN) finish(R.string.rokid_install_link_failed)
                 }
 
                 override fun onGlassDeviceInfo(deviceInfo: GlassInfo) {}
@@ -174,10 +173,24 @@ internal class RokidInstaller(private val app: Application) : AndroidViewModel(a
                 override fun onGlassAiInterrupt(interruptWake: Boolean) {}
                 override fun onGlassLauncherResume() {}
             })
-            if (!current.connect(token)) finish(R.string.rokid_install_link_failed, reauthorize = true)
-        } catch (_: RuntimeException) {
-            finish(R.string.rokid_install_link_failed, reauthorize = true)
+            val bindingRequested = current.connect(token)
+            Log.d(INSTALL_LOG, "Rokid binding requested=$bindingRequested")
+            if (!bindingRequested) retryConnection(token, retryAllowed)
+        } catch (error: RuntimeException) {
+            Log.d(INSTALL_LOG, "Rokid binding error: ${error.javaClass.simpleName}")
+            retryConnection(token, retryAllowed)
         }
+    }
+
+    private fun retryConnection(token: String, retryAllowed: Boolean) {
+        if (!retryAllowed) {
+            finish(R.string.rokid_install_link_failed, reauthorize = true)
+            return
+        }
+        closeLink()
+        advance(Stage.CONNECT, R.string.rokid_install_retrying)
+        deadline = Runnable { connect(token, retryAllowed = false) }
+            .also { handler.postDelayed(it, 1_000) }
     }
 
     private fun beginTransferWhenReady(current: CXRLink) {
@@ -185,6 +198,7 @@ internal class RokidInstaller(private val app: Application) : AndroidViewModel(a
         val callback = object : IGlassAppCbk {
             override fun onInstallAppResult(success: Boolean) = deliver(current) {
                 if (stage != Stage.UPLOAD) return@deliver
+                Log.d(INSTALL_LOG, "Glasses installation confirmed=$success")
                 if (!success) {
                     finish(R.string.rokid_install_failed)
                 } else {
@@ -227,6 +241,7 @@ internal class RokidInstaller(private val app: Application) : AndroidViewModel(a
         if (lastAction == Action.INSTALL) {
             val payload = apk ?: return finish(R.string.rokid_install_missing_apk)
             advance(Stage.UPLOAD, R.string.rokid_install_uploading, 120_000)
+            Log.d(INSTALL_LOG, "Sending bundled glasses APK")
             vendorCall(R.string.rokid_install_failed) { current.appUploadAndInstall(payload.absolutePath, callback) }
         } else {
             query(current, callback)
@@ -258,7 +273,8 @@ internal class RokidInstaller(private val app: Application) : AndroidViewModel(a
             deadline = Runnable {
                 val failure = when (next) {
                     Stage.AUTH -> R.string.rokid_install_auth_failed
-                    Stage.CONNECT -> R.string.rokid_install_link_failed
+                    Stage.CONNECT -> if (serviceReady) R.string.rokid_install_glasses_unreachable
+                        else R.string.rokid_install_link_failed
                     Stage.OPEN -> if (installedThisTime) R.string.rokid_install_open_failed else R.string.rokid_open_failed
                     else -> R.string.rokid_install_timeout
                 }

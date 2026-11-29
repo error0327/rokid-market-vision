@@ -134,7 +134,7 @@
     <string name="rokid_install_preparing">Preparing the Market Vision glasses app…</string>
     <string name="rokid_install_missing_apk">This build has no valid signed glasses APK.</string>
     <string name="rokid_install_connecting">Connecting to your glasses…</string>
-    <string name="rokid_install_link_failed">The glasses link failed. Check that the glasses are connected to Hi Rokid.</string>
+    <string name="rokid_install_link_failed">The Rokid install service did not connect. Close other Rokid installers and retry.</string>
     <string name="rokid_install_uploading">Sending and installing Market Vision…</string>
     <string name="rokid_install_checking">Checking whether Market Vision is installed…</string>
     <string name="rokid_install_opening">Opening Market Vision in the lenses…</string>
@@ -146,4 +146,7 @@
     <string name="rokid_install_finished">Installed and opened. Enter the code if one appears in the lenses.</string>
     <string name="rokid_open_finished">Market Vision opened on your glasses.</string>
     <string name="rokid_install_finished_offline">Installed and opened. Live prices require a build configured with a shared HTTPS market server.</string>
+    <string name="rokid_install_retrying">Retrying the Rokid connection…</string>
+    <string name="rokid_install_link_lost">The Rokid phone link dropped during setup. Retry when it reconnects.</string>
+    <string name="rokid_install_glasses_unreachable">Hi Rokid is open to Market Vision. Wake the glasses and check that they are connected.</string>
 </resources>

@@ -1,0 +1,58 @@
+import java.security.cert.CertificateFactory
+
+abstract class WriteMarketDebugNetwork extends DefaultTask {
+    @Input abstract Property<String> getEndpoint()
+    @InputFile @Optional @PathSensitive(PathSensitivity.NONE)
+    abstract RegularFileProperty getCaCertificate()
+    @OutputDirectory abstract DirectoryProperty getResourceDirectory()
+    @javax.inject.Inject abstract FileSystemOperations getFiles()
+
+    @TaskAction
+    void writeConfig() {
+        File root = resourceDirectory.get().asFile
+        File config = new File(root, 'xml/market_debug_network.xml')
+        config.parentFile.mkdirs()
+        File trustedCa = new File(root, 'raw/market_debug_ca.der')
+        String domain = ''
+        if (caCertificate.isPresent()) {
+            URI server = new URI(endpoint.get())
+            if (server.scheme != 'https' || !(server.host ==~ /[A-Za-z0-9.-]+/)) {
+                throw new GradleException('marketDebugCa requires an HTTPS marketApiUrl with a DNS or IPv4 host')
+            }
+            def certificate = caCertificate.get().asFile.withInputStream {
+                CertificateFactory.getInstance('X.509').generateCertificate(it)
+            }
+            trustedCa.parentFile.mkdirs()
+            trustedCa.bytes = certificate.encoded
+            domain = """
+    <domain-config>
+        <domain includeSubdomains="false">${server.host}</domain>
+        <trust-anchors><certificates src="@raw/market_debug_ca" /></trust-anchors>
+    </domain-config>"""
+        } else {
+            if (trustedCa.exists()) files.delete { delete(trustedCa) }
+            if (endpoint.get().isEmpty()) {
+                domain = '''
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>'''
+            }
+        }
+        config.setText("""<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />${domain}
+</network-security-config>
+""", 'UTF-8')
+    }
+}
+
+def publicCa = providers.gradleProperty('marketDebugCa')
+androidComponents {
+    onVariants(selector().withBuildType('debug')) { variant ->
+        def network = tasks.register("write${variant.name.capitalize()}MarketNetwork", WriteMarketDebugNetwork) {
+            endpoint.set(providers.gradleProperty('marketApiUrl').orElse(''))
+            resourceDirectory.set(layout.buildDirectory.dir("generated/market-network/${variant.name}"))
+            if (publicCa.isPresent()) caCertificate.fileValue(rootProject.file(publicCa.get()))
+        }
+        variant.sources.res.addGeneratedSourceDirectory(network) { it.resourceDirectory }
+    }
+}

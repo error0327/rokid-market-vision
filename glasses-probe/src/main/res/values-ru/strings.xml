@@ -74,4 +74,5 @@
     <string name="unit_l">%1$s за литр</string>
     <string name="language_setting">Язык экрана</string>
     <string name="language_system">Язык системы</string>
+    <string name="pair_server_unreachable">Сервер сопряжения недоступен. Проверьте Wi-Fi на очках.</string>
 </resources>

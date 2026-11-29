@@ -74,4 +74,5 @@
     <string name="unit_l">%1$s לליטר</string>
     <string name="language_setting">שפת התצוגה</string>
     <string name="language_system">שפת המערכת</string>
+    <string name="pair_server_unreachable">שרת הצימוד אינו נגיש. בדקו את חיבור ה־Wi-Fi של המשקפיים.</string>
 </resources>

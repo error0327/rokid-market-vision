@@ -25,9 +25,28 @@ For a physical pilot, build both APKs against the same configured HTTPS endpoint
 
 For later use, **Open on glasses** launches the installed wearable app from the phone. The built-in **Pair phone** control remains available on the RV101 if you need another code. **Follow label** opens its camera. Complete the three-point calibration the first time, then use **Details** or **Compare** for the visible products. Hold the details button or use **Speak** in the dialog for push-to-talk.
 
-This route uses [Rokid's CXR-L SDK](https://developerdoc.rokid.com/sdk?lang=en). Hi Rokid supplies the authorized device link. Market Vision owns the installation flow, so the user skips the Toolbox and file picker. CXR-M is the documented direct-connect option and requires Rokid business access. Hardware confirmation of the new installer is pending.
+This route uses [Rokid's CXR-L SDK](https://developerdoc.rokid.com/sdk?lang=en). Hi Rokid supplies the authorized device link. Market Vision owns the installation flow, so the user skips the Toolbox and file picker. CXR-M is the documented direct-connect option and requires Rokid business access. An in-place update from phone build 0.3.2 was confirmed on an RV101, and the relaunched glasses app requested a pairing code from the local HTTPS backend.
 
 The debug phone build embeds the signed APK produced by the glasses module in the same build. For a release phone build, pass `-PmarketRokidReleaseApk=C:/path/to/signed-glasses.apk` with a signed glasses APK built against the same HTTPS endpoint. Use the original glasses signing key for updates. A release phone build without a bundled APK can open a previously installed app and pair for prices.
+
+If the Rokid install service refuses a connection, close any other glasses installer connected to Hi Rokid and retry from Market Vision. Each attempt obtains the current grant from Rokid, and a transient service-bind failure gets one retry. Updates use the signed in-place install path and retain the settings stored on the glasses.
+
+### Pair physical devices with the local backend
+
+The Rokid install uses a temporary connection for APK transfer. The glasses then need a route to the shared market server for their pairing code and prices. For development on a private LAN, connect the phone and glasses to the network that can reach the development computer. Substitute its private IPv4 address for `LAN_IP` in both commands.
+
+```powershell
+python -m pip install cryptography
+python -m backend.lan_https LAN_IP
+```
+
+With the local server running, build the phone APK with the generated public CA to include the matching glasses APK.
+
+```powershell
+.\gradlew.bat :app:assembleDebug "-PmarketApiUrl=https://LAN_IP:8766" "-PmarketDebugCa=var/lan-https/LAN_IP/ca.pem"
+```
+
+The private keys stay in the ignored `var` directory. The debug apps trust the local CA only for the configured host. Release builds use system certificate authorities. A phone hotspot can provide connectivity when both devices can reach the same market server through it.
 
 ## Run the backend
 

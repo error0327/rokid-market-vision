@@ -78,4 +78,5 @@
     <string name="unit_l">%1$s per liter</string>
     <string name="language_setting">Display language</string>
     <string name="language_system">System language</string>
+    <string name="pair_server_unreachable">Pairing server unreachable. Check the glasses Wi-Fi.</string>
 </resources>

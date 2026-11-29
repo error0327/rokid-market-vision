@@ -74,4 +74,5 @@
     <string name="unit_l">%1$s لكل لتر</string>
     <string name="language_setting">لغة العرض</string>
     <string name="language_system">لغة النظام</string>
+    <string name="pair_server_unreachable">خادم الإقران غير متاح. تحقق من شبكة Wi-Fi على النظارة.</string>
 </resources>

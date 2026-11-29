@@ -132,7 +132,7 @@
     <string name="rokid_install_preparing">Подготавливаем приложение Market Vision для очков…</string>
     <string name="rokid_install_missing_apk">В этой сборке отсутствует действительный подписанный APK для очков.</string>
     <string name="rokid_install_connecting">Подключаемся к очкам…</string>
-    <string name="rokid_install_link_failed">Ошибка связи. Проверьте, что очки подключены к Hi Rokid.</string>
+    <string name="rokid_install_link_failed">Связь со службой установки Rokid не установлена. Закройте другие установщики Rokid и повторите попытку.</string>
     <string name="rokid_install_uploading">Передаём и устанавливаем Market Vision…</string>
     <string name="rokid_install_checking">Проверяем установку Market Vision…</string>
     <string name="rokid_install_opening">Открываем Market Vision на дисплее очков…</string>
@@ -144,4 +144,7 @@
     <string name="rokid_install_finished">Установлено и открыто. Введите код, если он появится на дисплее очков.</string>
     <string name="rokid_open_finished">Market Vision открыт на очках.</string>
     <string name="rokid_install_finished_offline">Установлено и открыто. Для актуальных цен нужна сборка с общим сервером HTTPS.</string>
+    <string name="rokid_install_retrying">Повторяем подключение к Rokid…</string>
+    <string name="rokid_install_link_lost">Связь с приложением Rokid прервалась во время настройки. Повторите после восстановления связи.</string>
+    <string name="rokid_install_glasses_unreachable">Market Vision подключён к Hi Rokid. Разбудите очки и проверьте их подключение.</string>
 </resources>

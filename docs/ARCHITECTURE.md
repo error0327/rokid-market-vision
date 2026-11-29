@@ -36,6 +36,8 @@ The phone claims a short-lived code displayed in the lenses. The backend stores 
 
 Phone-led installation uses a separate Rokid CXR-L `CUSTOMAPP` session scoped to the Market Vision glasses package. The phone requests device-management authorization and uploads only the signed APK embedded in its build. Rokid returns install, package presence and launch callbacks. The setup entry point opens the existing lens pairing flow. Installation and launch credentials stay on the phone and are distinct from backend price credentials. [Rokid SDK overview](https://developerdoc.rokid.com/sdk?lang=en)
 
+Rokid's temporary hotspot carries the APK during installation. The launched app requests a pairing code from the same HTTPS backend as the phone over its own network connection. For private LAN development, both debug APKs can trust the development CA for the configured backend host. Release builds use Android's system trust store.
+
 ## API and storage
 
 | Endpoint | Result |

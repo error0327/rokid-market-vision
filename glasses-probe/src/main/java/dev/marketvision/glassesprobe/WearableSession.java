@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 final class WearableSession implements AutoCloseable {
     private static final String SESSION = "wearable_session";
     private static final long POLL_MS = 2_000;
+    private static final long NETWORK_RETRY_MS = 2_000;
 
     interface PairListener {
         void code(String pairingCode);
@@ -38,7 +39,10 @@ final class WearableSession implements AutoCloseable {
 
     void start(PairListener listener) {
         cancel();
-        int generation = pairingGeneration;
+        requestPairing(pairingGeneration, listener, true);
+    }
+
+    private void requestPairing(int generation, PairListener listener, boolean retryAllowed) {
         control.execute(() -> {
             try {
                 WearableClient.Pairing pairing = client.start();
@@ -48,8 +52,18 @@ final class WearableSession implements AutoCloseable {
                     poll(generation, pairing.token(), SystemClock.elapsedRealtime() + pairing.expiresIn() * 1_000L,
                         listener);
                 });
-            } catch (IOException | JSONException error) {
-                handler.post(() -> finish(generation, listener, R.string.market_unavailable));
+            } catch (IOException error) {
+                handler.post(() -> {
+                    if (generation != pairingGeneration) return;
+                    if (retryAllowed) {
+                        nextPoll = () -> requestPairing(generation, listener, false);
+                        handler.postDelayed(nextPoll, NETWORK_RETRY_MS);
+                    } else {
+                        finish(generation, listener, R.string.pair_server_unreachable);
+                    }
+                });
+            } catch (JSONException error) {
+                handler.post(() -> finish(generation, listener, R.string.pair_server_unreachable));
             }
         });
     }

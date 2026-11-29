@@ -132,7 +132,7 @@
     <string name="rokid_install_preparing">جارٍ إعداد تطبيق Market Vision للنظارة…</string>
     <string name="rokid_install_missing_apk">هذه النسخة لا تتضمن تطبيقًا صالحًا وموقّعًا للنظارة.</string>
     <string name="rokid_install_connecting">جارٍ الاتصال بالنظارة…</string>
-    <string name="rokid_install_link_failed">فشل الاتصال. تأكد من اتصال النظارة بتطبيق Hi Rokid.</string>
+    <string name="rokid_install_link_failed">تعذر الاتصال بخدمة تثبيت Rokid. أغلق تطبيقات التثبيت الأخرى لـ Rokid وحاول مجددًا.</string>
     <string name="rokid_install_uploading">جارٍ إرسال وتثبيت Market Vision…</string>
     <string name="rokid_install_checking">جارٍ التحقق من تثبيت Market Vision…</string>
     <string name="rokid_install_opening">جارٍ فتح Market Vision في العدسات…</string>
@@ -144,4 +144,7 @@
     <string name="rokid_install_finished">تم التثبيت والفتح. أدخل الرمز إذا ظهر في العدسات.</string>
     <string name="rokid_open_finished">تم فتح Market Vision على نظارتك.</string>
     <string name="rokid_install_finished_offline">تم التثبيت والفتح. تتطلب الأسعار المباشرة نسخة متصلة بخادم أسعار HTTPS مشترك.</string>
+    <string name="rokid_install_retrying">جارٍ إعادة محاولة الاتصال بـ Rokid…</string>
+    <string name="rokid_install_link_lost">انقطع اتصال Rokid بالهاتف أثناء الإعداد. أعد المحاولة بعد عودة الاتصال.</string>
+    <string name="rokid_install_glasses_unreachable">اتصل Market Vision بتطبيق Hi Rokid. أيقظ النظارة وتأكد من اتصالها.</string>
 </resources>

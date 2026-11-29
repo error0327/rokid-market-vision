@@ -132,7 +132,7 @@
     <string name="rokid_install_preparing">מכין את Market Vision למשקפיים…</string>
     <string name="rokid_install_missing_apk">בגרסה זו אין APK חתום ותקין למשקפיים.</string>
     <string name="rokid_install_connecting">מתחבר למשקפיים…</string>
-    <string name="rokid_install_link_failed">החיבור נכשל. בדקו שהמשקפיים מחוברים ל־Hi Rokid.</string>
+    <string name="rokid_install_link_failed">לא נוצר חיבור לשירות ההתקנה של Rokid. סגרו מתקינים אחרים של Rokid ונסו שוב.</string>
     <string name="rokid_install_uploading">שולח ומתקין את Market Vision…</string>
     <string name="rokid_install_checking">בודק אם Market Vision מותקנת…</string>
     <string name="rokid_install_opening">פותח את Market Vision בעדשות…</string>
@@ -144,4 +144,7 @@
     <string name="rokid_install_finished">הותקן ונפתח. הזינו את הקוד אם הוא מופיע בעדשות.</string>
     <string name="rokid_open_finished">Market Vision נפתחה במשקפיים.</string>
     <string name="rokid_install_finished_offline">הותקן ונפתח. למחירים חיים דרושה גרסה שמוגדרת לשרת מחירים משותף ב־HTTPS.</string>
+    <string name="rokid_install_retrying">מנסה שוב להתחבר ל־Rokid…</string>
+    <string name="rokid_install_link_lost">החיבור לטלפון של Rokid נקטע במהלך ההגדרה. נסו שוב לאחר החיבור.</string>
+    <string name="rokid_install_glasses_unreachable">Market Vision מחוברת ל־Hi Rokid. העירו את המשקפיים ובדקו שהם מחוברים.</string>
 </resources>
