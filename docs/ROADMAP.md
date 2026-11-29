@@ -1,5 +1,7 @@
 # Development roadmap
 
+See the [remaining development plan](../tasks/plan.md) and [implementation checklist](../tasks/todo.md) for the delivery order, dependencies and hardware acceptance checks.
+
 | Phase | Deliverables and acceptance |
 | --- | --- |
 | 1 · Foundation | Android companion, barcode camera and photo scan, manual lookup, localized HUD simulator, sourced product facts, area-filtered branch prices and savings. Verify with the Pixel 7 Pro and live provider data. Validate optional Cheapersal with an authorized key. |
