@@ -113,6 +113,33 @@ class MarketTest(unittest.TestCase):
                 self.assertEqual(client.delete(route + "/session", headers=phone).status_code, 204)
                 self.assertEqual(client.get(route + "/session", headers=glasses).status_code, 401)
 
+    def test_wearable_resolves_only_unambiguous_visible_product_names(self):
+        branch, rows = parse_price_file(XML)
+        with TemporaryDirectory() as tmp:
+            market = MarketStore(Path(tmp) / "recognition.sqlite")
+            meta = ("Example chain", "Example branch", "", "", "https://example.org")
+            now = datetime.now(UTC)
+            market.replace(branch, meta, now.isoformat(), [
+                rows[0] | {"name": "Example Cocoa 400g"},
+                rows[0] | {"name": "Example Tea", "barcode": barcode("036000291452")},
+                rows[0] | {"name": "Example Tea", "barcode": barcode("7290000072753")},
+            ])
+            with patch.object(main, "market", market), TestClient(main.app) as client:
+                route = "/v1/wearable"
+                pending = client.post(route + "/pairings").json()
+                headers = {"Authorization": "Bearer " + pending["token"]}
+                names = {"names": ["EXAMPLE Cocoa-400g", "Example Tea", "Cocoa"]}
+                self.assertEqual(client.post(route + "/identify", headers=headers, json=names).status_code, 401)
+                claim = client.post(route + "/claim", json={"code": pending["code"]})
+                self.assertEqual(claim.status_code, 200)
+                result = client.post(route + "/identify", headers=headers, json=names)
+                self.assertEqual(result.json(), {"matches": [
+                    {"index": 0, "code": barcode("3017620422003"), "name": "Example Cocoa 400g"}
+                ]})
+                market.replace(branch, meta, (now + timedelta(seconds=1)).isoformat(), [])
+                self.assertEqual(client.post(route + "/identify", headers=headers, json=names).json(),
+                                 {"matches": []})
+
     def test_basket_prices_only_use_fresh_snapshots_and_history_keeps_changes(self):
         branch, rows = parse_price_file(XML)
         with TemporaryDirectory() as tmp:

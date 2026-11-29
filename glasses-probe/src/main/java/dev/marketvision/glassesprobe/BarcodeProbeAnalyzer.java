@@ -1,5 +1,6 @@
 package dev.marketvision.glassesprobe;
 
+import android.os.SystemClock;
 import androidx.annotation.OptIn;
 import androidx.camera.core.ExperimentalGetImage;
 import androidx.camera.core.ImageProxy;
@@ -8,11 +9,11 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions;
 import com.google.mlkit.vision.barcode.BarcodeScanning;
 import com.google.mlkit.vision.barcode.common.Barcode;
 import com.google.mlkit.vision.common.InputImage;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
-import java.util.stream.Collectors;
 
 final class BarcodeProbeAnalyzer implements AutoCloseable {
     record Observation(String code, HudCalibration.Point point) {}
@@ -32,7 +33,25 @@ final class BarcodeProbeAnalyzer implements AutoCloseable {
             .build());
     private boolean closed;
     private boolean processing;
-    private Map<String, Observation> previous = Map.of();
+    private final Confirmation confirmation = new Confirmation();
+
+    static final class Confirmation {
+        private static final long WINDOW_MS = 450;
+        private record Seen(String code, long at) {}
+        private final Map<String, Seen> recent = new LinkedHashMap<>();
+
+        Read observe(Map<String, Observation> observed, long now) {
+            recent.values().removeIf(seen -> now - seen.at() >= WINDOW_MS);
+            List<Observation> confirmed = new ArrayList<>(observed.size());
+            observed.forEach((identity, reading) -> {
+                Seen previous = recent.get(identity);
+                String code = previous == null ? reading.code() : previous.code();
+                recent.put(identity, new Seen(code, now));
+                if (previous != null) confirmed.add(new Observation(code, reading.point()));
+            });
+            return new Read(confirmed, observed.size());
+        }
+    }
 
     @OptIn(markerClass = ExperimentalGetImage.class)
     void analyze(ImageProxy frame, Executor completionExecutor, ResultListener listener) {
@@ -57,11 +76,7 @@ final class BarcodeProbeAnalyzer implements AutoCloseable {
                         return;
                     }
                     Map<String, Observation> observed = observations(task.getResult(), width, height);
-                    List<Observation> confirmed = observed.entrySet().stream()
-                        .filter(entry -> previous.containsKey(entry.getKey()))
-                        .map(Map.Entry::getValue).collect(Collectors.toList());
-                    previous = observed;
-                    listener.onResult(true, new Read(confirmed, observed.size()));
+                    listener.onResult(true, confirmation.observe(observed, SystemClock.elapsedRealtime()));
                 });
         } catch (RuntimeException error) {
             releaseFrame(frame);
@@ -74,14 +89,17 @@ final class BarcodeProbeAnalyzer implements AutoCloseable {
         for (Barcode item : detected) {
             String code = item.getRawValue();
             if (code == null || code.isEmpty()) continue;
-            String identity = "00000000000000".substring(Math.min(14, code.length())) + code;
+            String identity = identity(code);
             var box = item.getBoundingBox();
             HudCalibration.Point point = box == null || readings.containsKey(identity) ? null
                 : new HudCalibration.Point(box.exactCenterX() / width, box.exactCenterY() / height);
-            Observation prior = previous.get(identity);
-            readings.put(identity, new Observation(prior == null ? code : prior.code(), point));
+            readings.put(identity, new Observation(code, point));
         }
         return readings;
+    }
+
+    static String identity(String code) {
+        return "0".repeat(Math.max(0, 14 - code.length())) + code;
     }
 
     private void releaseFrame(ImageProxy frame) {

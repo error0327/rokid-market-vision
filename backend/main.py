@@ -7,6 +7,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 
 from backend.basket import Basket, quote
+from backend.catalog import PackageNames, identify
 from backend.domain import barcode
 from backend.geography import Near, distance, stations
 from backend.providers import cache_window, cheapersal, food_facts
@@ -123,6 +124,12 @@ def update_context(context: ShoppingContext, authorization: str | None = Header(
 def revoke_session(authorization: str | None = Header(None)):
     WearableStore(market).revoke(credential(authorization))
     return Response(status_code=204)
+
+
+@app.post("/v1/wearable/identify")
+def identify_packages(package: PackageNames, authorization: str | None = Header(None)):
+    WearableStore(market).context(credential(authorization))
+    return {"matches": identify(market, package.names)}
 
 
 @app.get("/v1/wearable/lookup/{code}")

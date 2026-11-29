@@ -27,6 +27,7 @@ final class WearableClient {
     }
 
     record Pairing(String code, String token, int expiresIn) {}
+    record NameMatch(String code, String name) {}
     record Offer(String name, String price, String chain, String branch, String source, String publishedAt,
                  String updatedAt, String freshness, Map<String, String> units, String promotion) {}
     record Product(String name, String ingredients, List<String> allergens, List<String> traces,
@@ -49,6 +50,21 @@ final class WearableClient {
 
     void revoke(String token) throws IOException, JSONException {
         request("DELETE", "/session", token);
+    }
+
+    Map<String, NameMatch> identify(String token, List<String> names) throws IOException, JSONException {
+        JSONObject body = new JSONObject().put("names", new JSONArray(names));
+        JSONArray matches = request("POST", "/identify", token, body).getJSONArray("matches");
+        Map<String, NameMatch> result = new TreeMap<>();
+        for (int index = 0; index < matches.length(); index++) {
+            JSONObject row = matches.getJSONObject(index);
+            int input = row.getInt("index");
+            String code = row.getString("code");
+            if (input >= 0 && input < names.size() && code.matches("[0-9]{14}")) {
+                result.put(names.get(input), new NameMatch(code, row.getString("name")));
+            }
+        }
+        return result;
     }
 
     Lookup lookup(String token, String code, boolean details) throws IOException, JSONException {
@@ -75,6 +91,11 @@ final class WearableClient {
     }
 
     private JSONObject request(String method, String path, String token) throws IOException, JSONException {
+        return request(method, path, token, null);
+    }
+
+    private JSONObject request(String method, String path, String token, JSONObject body)
+            throws IOException, JSONException {
         if (BuildConfig.API_URL.isBlank()) throw new IOException("Market service is unconfigured");
         String base = BuildConfig.API_URL.replaceFirst("/+$", "");
         HttpURLConnection socket = (HttpURLConnection) URI.create(base + ROOT + path).toURL().openConnection();
@@ -85,6 +106,15 @@ final class WearableClient {
             socket.setInstanceFollowRedirects(false);
             socket.setRequestProperty("Accept", "application/json");
             if (token != null) socket.setRequestProperty("Authorization", "Bearer " + token);
+            if (body != null) {
+                byte[] data = body.toString().getBytes(StandardCharsets.UTF_8);
+                socket.setDoOutput(true);
+                socket.setRequestProperty("Content-Type", "application/json");
+                socket.setFixedLengthStreamingMode(data.length);
+                try (var output = socket.getOutputStream()) {
+                    output.write(data);
+                }
+            }
             int status = socket.getResponseCode();
             if (status == 204) return new JSONObject();
             if (status != 200 && status != 201) throw new HttpError(status);

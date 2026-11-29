@@ -21,6 +21,12 @@
     <string name="follow_guide">Align barcode center with cross %1$d/%2$d\nKeep the same barcode and distance</string>
     <string name="follow_tracking">Following barcode</string>
     <string name="follow_move">Move the barcode to the new cross</string>
+    <string name="follow_hold_barcode">Keep one barcode visible, then tap Set point</string>
+    <string name="scene_start">Live view</string>
+    <string name="scene_pause">Pause</string>
+    <string name="scene_looking">Looking for products…</string>
+    <string name="scene_one">1 product in view</string>
+    <string name="scene_two">2 products in view</string>
     <string name="follow_retry_calibration">Use three different points. Start at cross 1.</string>
     <string name="camera_off">Camera off</string>
     <string name="camera_start">Start camera test</string>
@@ -64,7 +70,10 @@
     <string name="market_allergen_unknown">Allergen information unknown</string>
     <style name="ProbeTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#000000</item>
+        <item name="android:colorBackgroundFloating">#101B14</item>
         <item name="android:colorAccent">#82FFA8</item>
+        <item name="android:textColorPrimary">#82FFA8</item>
+        <item name="android:textColorSecondary">#6CD990</item>
     </style>
     <string name="voice_action">Speak</string>
     <string name="voice_unavailable">On-device speech unavailable</string>

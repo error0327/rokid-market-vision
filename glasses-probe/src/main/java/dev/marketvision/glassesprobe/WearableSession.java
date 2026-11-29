@@ -5,6 +5,8 @@ import android.os.Handler;
 import android.os.SystemClock;
 import org.json.JSONException;
 import java.io.IOException;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -153,6 +155,30 @@ final class WearableSession implements AutoCloseable {
                 });
             } catch (IOException | JSONException error) {
                 handler.post(() -> { if (!closed) done.accept(null); });
+            }
+        });
+    }
+
+    void identify(List<String> names, Consumer<Map<String, WearableClient.NameMatch>> done) {
+        String current = token();
+        if (current == null || closed) {
+            done.accept(Map.of());
+            return;
+        }
+        lookups.execute(() -> {
+            try {
+                var found = client.identify(current, names);
+                handler.post(() -> {
+                    if (!closed) done.accept(current.equals(token()) ? found : Map.of());
+                });
+            } catch (WearableClient.HttpError error) {
+                handler.post(() -> {
+                    if (closed) return;
+                    if (error.status == 401) forget(current);
+                    done.accept(Map.of());
+                });
+            } catch (IOException | JSONException error) {
+                handler.post(() -> { if (!closed) done.accept(Map.of()); });
             }
         });
     }

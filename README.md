@@ -7,7 +7,7 @@ An Android shopping assistant for the Israeli market. Phase 1 includes on-device
 | App | Runs on | What it does |
 | --- | --- | --- |
 | Market Vision AI | Android phone | Pair glasses, choose the shopping area, scan products, read packaging, compare branches, manage baskets and price alerts, and see detailed results. |
-| Market Vision · Rokid | Rokid RV101 | Use the built-in camera, keep up to two green price labels over visible barcodes, and open comparison details or use local voice where supported. Calibration and diagnostics remain available. |
+| Market Vision · Rokid | Rokid RV101 | Open a live shopping view that looks for up to two products and keeps green name and price cards near their visual cues. Compare the products or use local voice where supported. |
 
 The phone supplies the shopping area and language during pairing. The glasses use their own network connection to reach the same HTTPS backend. The label position is computed on the glasses, and price requests carry the barcode rather than the camera image. Cloud packaging analysis is an optional, separate phone feature. Device acceptance for this integrated build is pending.
 
@@ -23,7 +23,7 @@ For a physical pilot, build both APKs against the same configured HTTPS endpoint
 2. In **Market Vision AI → Rokid setup**, select **Install or update on glasses**. Approve Rokid's device-management prompt when it appears. The phone sends its bundled Market Vision APK, checks that the package is installed, and opens the setup screen in the lenses.
 3. If the lenses show a ten-character code, enter it in **Rokid setup** to finish pairing for prices. Use **Apply current area and language** after changing either.
 
-For later use, **Open on glasses** launches the installed wearable app from the phone. The built-in **Pair phone** control remains available on the RV101 if you need another code. **Follow label** opens its camera. Complete the three-point calibration the first time, then use **Details** or **Compare** for the visible products. Hold the details button or use **Speak** in the dialog for push-to-talk.
+For later use, **Open on glasses** launches the installed wearable app from the phone. After camera permission is granted, the live view starts on launch. Hold up one or two products. It recognizes visible barcodes and can use readable Latin-script package names that match one product in the local retailer catalog. Use **Details** or **Compare** for the visible products. Hold the details button or use **Speak** in the dialog for push-to-talk. Use **Pause** to stop the camera and reach diagnostics or the phone connection. **Settings → Recalibrate** is available during live view when you want to refine placement.
 
 This route uses [Rokid's CXR-L SDK](https://developerdoc.rokid.com/sdk?lang=en). Hi Rokid supplies the authorized device link. Market Vision owns the installation flow, so the user skips the Toolbox and file picker. CXR-M is the documented direct-connect option and requires Rokid business access. An in-place update from phone build 0.3.2 was confirmed on an RV101, and the relaunched glasses app requested a pairing code from the local HTTPS backend.
 
@@ -125,7 +125,7 @@ Open **Settings** to adjust **Display position**. Swipe to **Up**, **Down** or *
 
 For a barcode test, position one EAN-13, EAN-8 or UPC-A product barcode in view and select **Scan barcode**. The HUD shows the first code confirmed in two consecutive analysis results, elapsed time from the first camera frame to that read, frame size and frames analyzed per second. Select **Stop scanning** between products to take a fresh measurement. The decoder runs locally. The Pixel 7 Pro virtual camera decoded a known EAN-13 in this mode. It displayed no code with the target out of sight, cleared the read on restart, and released the camera on stop and exit. The RV101 wearer confirmed a correct retail barcode read. Wearable barcode throughput remains to be measured.
 
-Version 0.4.0 adds **Follow label**. At your usual shopping distance, line up the center of one visible barcode with each of the three green crosses and select **Set point** each time. Keep the same barcode and distance. After alignment, a green dot marks the barcode and a short leader line connects it to the barcode number. Move the product left, right and up to check the alignment. The marker disappears when the barcode is lost. Select **Recalibrate** if the dot is offset or you want to test at a different distance. The lens calibration is saved independently of the display-position setting. This probe uses the barcode number to test placement. Sourced price labels and tracking packaging with the code hidden are later steps.
+Version 0.7.0 opens the live shopping view automatically. Green cards follow locations from the camera view, with an optional three-point alignment in settings for finer placement. The camera requests a higher supported analysis resolution for recognition modes. Markers survive brief missed reads and disappear when the product evidence is lost. Packaging text is read on the glasses. The paired app sends short candidate names to its own market server, where an unambiguous retailer catalog match supplies a verified GTIN for the regular price and details lookup. Hebrew and Arabic package text recognition, visual-only identification, and physical placement at typical shopping distances need further development or validation.
 
 At a 480 × 398 viewport on the Pixel 7 Pro emulator, a barcode from the virtual camera completed the three-point calibration. The rendered label moved right and up as the view changed, cleared when the barcode left view, and returned after relaunch using the saved calibration. **Scan barcode** also decoded the target after leaving **Follow label**.
 
@@ -133,8 +133,8 @@ The Pixel 7 Pro emulator verified the 480 × 398 layout, 640 × 480 frame delive
 
 ## Remaining acceptance and coverage
 
-- Exercise pairing, real lens alignment, price labels, two-barcode switching, lens localization, voice availability, reconnect, and battery during one final device run. The earlier v0.4.0 emulator result covers single-barcode alignment only.
-- The wearable tracks visible barcodes. Tracking the package after it turns away and automatic shelf recognition still require a qualified detector and physical validation.
+- Exercise paired live view with real products, name and barcode recognition range, label placement, two-product comparison, lens localization, voice availability, reconnect, and battery on the RV101.
+- Logo- and shape-only identification and continued tracking of packages with no recognizable text or barcode require a visual product model and validation.
 - Collect verified branch coordinates and qualify each of the six download-only publishers' automatic routes. Incremental price refresh and unattended import deployment are separate from the full-snapshot importer.
 - Manufacturer product feeds, automated analysis of advertised discount claims, split-basket routing, and production migration to PostgreSQL remain follow-up work. Current history reports observed published prices and branch basket totals use current regular offers.
 

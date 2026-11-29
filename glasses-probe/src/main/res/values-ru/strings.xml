@@ -21,6 +21,12 @@
     <string name="follow_guide">Совместите центр штрихкода с меткой %1$d из %2$d\nСохраняйте тот же штрихкод и расстояние</string>
     <string name="follow_tracking">Штрихкод отслеживается</string>
     <string name="follow_move">Переместите штрихкод к новой метке</string>
+    <string name="follow_hold_barcode">Оставьте один штрихкод в кадре и нажмите Установить точку</string>
+    <string name="scene_start">Режим поиска</string>
+    <string name="scene_pause">Пауза</string>
+    <string name="scene_looking">Поиск товаров…</string>
+    <string name="scene_one">Один товар в поле зрения</string>
+    <string name="scene_two">Два товара в поле зрения</string>
     <string name="follow_retry_calibration">Используйте три разные точки. Начните с метки 1.</string>
     <string name="camera_off">Камера выключена</string>
     <string name="camera_start">Проверка камеры</string>

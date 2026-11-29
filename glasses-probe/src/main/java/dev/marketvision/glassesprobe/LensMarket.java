@@ -20,12 +20,16 @@ final class LensMarket {
     private static final long RETRY_MS = 7_000;
 
     private record Entry(WearableClient.Lookup result, long expires) {}
+    private record NameEntry(WearableClient.NameMatch match, long expires) {}
+    record NamedProduct(String code, String name, HudCalibration.Point point) {}
 
     private final Context context;
     private final WearableSession session;
     private final Runnable redraw;
     private final Map<String, Entry> cache = new LinkedHashMap<>();
     private final Set<String> pending = new HashSet<>();
+    private final Map<String, NameEntry> names = new LinkedHashMap<>();
+    private boolean identifying;
     private final NumberFormat money;
     private final BidiFormatter bidi;
     private int generation;
@@ -40,20 +44,59 @@ final class LensMarket {
         bidi = BidiFormatter.getInstance(locale);
     }
 
-    String label(String code) {
+    String label(String code, String knownName) {
         if (!session.isPaired()) return code;
         Entry saved = cache.get(code);
         if (saved == null || saved.expires() <= SystemClock.elapsedRealtime()) {
             if (pending.size() < 2 && pending.add(code)) request(code);
-            return context.getString(R.string.market_searching, code);
+            return context.getString(R.string.market_searching, knownName == null ? code : knownName);
         }
         if (saved.result() == null || !saved.result().available()) {
-            return context.getString(R.string.market_lookup_failed, code);
+            return context.getString(R.string.market_lookup_failed, knownName == null ? code : knownName);
         }
         WearableClient.Offer offer = saved.result().recentOffer();
-        if (offer == null) return context.getString(R.string.market_no_fresh, code);
+        if (offer == null) {
+            String name = saved.result().offers().stream().map(WearableClient.Offer::name)
+                .filter(value -> value != null && !value.isBlank()).findFirst().orElse(knownName);
+            return context.getString(R.string.market_no_fresh, name == null ? code : name);
+        }
         String name = offer.name() == null ? code : offer.name();
         return context.getString(R.string.market_tag, bidi.unicodeWrap(format(offer.price())), bidi.unicodeWrap(name));
+    }
+
+    void identify(List<PackageTextAnalyzer.Reading> readings, Consumer<List<NamedProduct>> result) {
+        long now = SystemClock.elapsedRealtime();
+        names.values().removeIf(entry -> entry.expires() <= now);
+        result.accept(knownProducts(readings));
+        if (identifying || readings.isEmpty()) return;
+        List<String> unknown = readings.stream().map(PackageTextAnalyzer.Reading::text)
+            .distinct().filter(text -> !names.containsKey(text)).collect(java.util.stream.Collectors.toList());
+        if (unknown.isEmpty()) return;
+        identifying = true;
+        int requestGeneration = generation;
+        session.identify(unknown, found -> {
+            if (requestGeneration != generation) return;
+            identifying = false;
+            long completed = SystemClock.elapsedRealtime();
+            for (String text : unknown) {
+                if (names.size() >= 64) names.remove(names.keySet().iterator().next());
+                names.put(text, new NameEntry(found.get(text), completed + 15_000));
+            }
+            if (completed - now <= 750) result.accept(knownProducts(readings));
+            redraw.run();
+        });
+    }
+
+    private List<NamedProduct> knownProducts(List<PackageTextAnalyzer.Reading> readings) {
+        List<NamedProduct> products = new ArrayList<>();
+        Set<String> found = new HashSet<>();
+        for (var reading : readings) {
+            NameEntry entry = names.get(reading.text());
+            if (entry == null || entry.match() == null) continue;
+            var match = entry.match();
+            if (found.add(match.code())) products.add(new NamedProduct(match.code(), match.name(), reading.center()));
+        }
+        return products;
     }
 
     void details(List<String> codes, Consumer<String> result) {
@@ -67,8 +110,9 @@ final class LensMarket {
             int position = index;
             String code = codes.get(index);
             session.lookup(code, true, data -> {
-                sections.set(position, data == null ? context.getString(R.string.market_lookup_failed, code)
-                    : describe(data));
+                String section = data == null ? context.getString(R.string.market_lookup_failed, code)
+                    : codes.size() == 1 ? describe(data) : comparisonSummary(data);
+                sections.set(position, section);
                 if (!sections.contains(null)) result.accept(String.join("\n\n", sections));
             });
         }
@@ -91,6 +135,8 @@ final class LensMarket {
         generation++;
         pending.clear();
         cache.clear();
+        names.clear();
+        identifying = false;
     }
 
     private void request(String code) {
@@ -107,11 +153,36 @@ final class LensMarket {
         });
     }
 
+    private String comparisonSummary(WearableClient.Lookup data) {
+        String name = productName(data);
+        WearableClient.Offer offer = data.recentOffer();
+        if (!data.available()) return name + "\n" + context.getString(R.string.market_unavailable);
+        if (offer == null) return context.getString(R.string.market_no_fresh, name);
+        var text = new StringBuilder(name).append("\n")
+            .append(context.getString(R.string.voice_price, format(offer.price()), offer.chain(), offer.branch()));
+        for (String unit : List.of("per_100g", "per_l", "per_kg")) {
+            String amount = offer.units().get(unit);
+            if (amount == null) continue;
+            int resource = unit.equals("per_100g") ? R.string.unit_100g
+                : unit.equals("per_l") ? R.string.unit_l : R.string.unit_kg;
+            text.append("\n").append(context.getString(resource, format(amount)));
+            break;
+        }
+        String publication = offer.publishedAt();
+        if (publication != null) text.append("\n")
+            .append(context.getString(R.string.market_published, publication));
+        return text.toString();
+    }
+
+    private String productName(WearableClient.Lookup data) {
+        String name = data.product() == null ? null : data.product().name();
+        if (name == null && !data.offers().isEmpty()) name = data.offers().get(0).name();
+        return name == null ? data.code() : name;
+    }
+
     private String describe(WearableClient.Lookup data) {
         WearableClient.Product product = data.product();
-        String name = product == null ? null : product.name();
-        if (name == null && !data.offers().isEmpty()) name = data.offers().get(0).name();
-        StringBuilder text = new StringBuilder(name == null ? data.code() : name);
+        StringBuilder text = new StringBuilder(productName(data));
         if (!data.city().isBlank()) text.append("\n").append(data.city());
         if (!data.available()) text.append("\n").append(context.getString(R.string.market_unavailable));
         else if (data.offers().isEmpty()) text.append("\n").append(context.getString(R.string.market_no_offers));

@@ -21,6 +21,12 @@
     <string name="follow_guide">حاذِ مركز الرمز مع العلامة %1$d من %2$d\nابقِ الرمز والمسافة كما هما</string>
     <string name="follow_tracking">جارٍ تتبّع الرمز</string>
     <string name="follow_move">حرّك الرمز نحو العلامة الجديدة</string>
+    <string name="follow_hold_barcode">أبقِ رمزًا واحدًا ظاهرًا، ثم اضغط تثبيت النقطة</string>
+    <string name="scene_start">عرض مباشر</string>
+    <string name="scene_pause">إيقاف مؤقت</string>
+    <string name="scene_looking">جارٍ البحث عن المنتجات…</string>
+    <string name="scene_one">منتج واحد في مجال الرؤية</string>
+    <string name="scene_two">منتجان في مجال الرؤية</string>
     <string name="follow_retry_calibration">استخدم ثلاث نقاط مختلفة. ابدأ بالعلامة الأولى.</string>
     <string name="camera_off">الكاميرا متوقفة</string>
     <string name="camera_start">اختبار الكاميرا</string>

@@ -30,7 +30,11 @@ The phone prototype uses CameraX's `MlKitAnalyzer` with view-referenced coordina
 
 Market lookups run separately from camera analysis. A live session keeps at most two requests in flight and a 32-entry cache with short expiry. Labels show a regular price only when the backend reports a recent publication. Tapping a label opens the full product and price details. The app uploads neither camera frames nor bounding boxes.
 
-The native RV101 app maps up to two distinct, unambiguous barcode centers from rotation-adjusted image coordinates to the full Android viewport. Three guided alignments fit a 2D affine transform at the wearer's chosen distance. The transform is saved with the frame size, rotation and viewport dimensions. Each confirmed decode updates a marker with light smoothing. A marker expires 400 ms after the last confirmed position. The saved panel position remains independent of optical calibration. Physical tests still need to measure parallax and placement error. [CameraX ML Kit Analyzer reference](https://developer.android.com/reference/kotlin/androidx/camera/mlkit/vision/MlKitAnalyzer) · [Rokid SDK guide](https://kr.rokid.com/43)
+The native RV101 app starts its live view when the app opens with camera permission. It maps up to two distinct identified products from rotation-adjusted camera coordinates to the viewport. The latest barcode or package name position moves each card with light smoothing. Cards expire after brief missed reads, with a longer interval for the sampled text recognition path. Optional three-point alignment fits a 2D affine transform at the wearer's chosen distance, saved with the frame size, rotation and viewport dimensions. Physical tests still need to measure recognition range, parallax and placement error. [CameraX image analysis](https://developer.android.com/media/camera/camerax/analyze)
+
+The glasses analyze camera images locally. Periodic Latin-script OCR supplies bounded candidate names to an authenticated catalog endpoint. It resolves only a full normalized retailer name that identifies a unique verified GTIN. The returned barcode feeds the existing provenance-aware market lookup and comparison. Location of each card remains local. [ML Kit text recognition](https://developers.google.com/ml-kit/vision/text-recognition/v2/android)
+
+The comparison button keeps the last detected pair available for five seconds through brief recognition gaps. The cards expire independently, and a newly detected different product clears or replaces the comparison pair.
 
 The phone claims a short-lived code displayed in the lenses. The backend stores hashes of separate phone and glasses session credentials. The phone credential controls area, language and revocation. The glasses credential authorizes wearable lookups. Both apps connect to the same backend. The RV101 needs Wi‑Fi or an internet-connected hotspot for prices. No phone background gateway or camera upload is required. The wearable moves labels from local detections, queries at most two label lookups concurrently and caches results briefly. It falls back to the barcode when unpaired and labels missing, unavailable or nonrecent prices explicitly. Push-to-talk uses the Android on-device recognizer and a local speech voice when available.
 
@@ -50,6 +54,7 @@ Rokid's temporary hotspot carries the APK during installation. The launched app 
 | `GET /v1/history/{barcode}` | Dated observations of official regular prices |
 | `POST /v1/basket/quote` | Fresh regular-price branch totals, with missing items identified |
 | `POST /v1/wearable/pairings`, `POST /v1/wearable/claim` | One-time companion pairing |
+| `POST /v1/wearable/identify` | Unambiguous match of a recognized package name to a verified GTIN in official retailer files |
 | `GET /v1/wearable/lookup/{barcode}` | Session-scoped price and optional product facts for the glasses |
 | `POST /v1/packaging/analyze` | Optional authenticated, consented OCR assistance and translation |
 

@@ -21,6 +21,12 @@
     <string name="follow_guide">יישרו את מרכז הברקוד עם סימן %1$d מתוך %2$d\nשמרו על אותו ברקוד ומרחק</string>
     <string name="follow_tracking">עוקב אחר ברקוד</string>
     <string name="follow_move">העבירו את הברקוד לסימן החדש</string>
+    <string name="follow_hold_barcode">השאירו ברקוד אחד גלוי ואז לחצו על שמירת נקודה</string>
+    <string name="scene_start">תצוגה חיה</string>
+    <string name="scene_pause">השהיה</string>
+    <string name="scene_looking">מחפש מוצרים…</string>
+    <string name="scene_one">מוצר אחד בתצוגה</string>
+    <string name="scene_two">שני מוצרים בתצוגה</string>
     <string name="follow_retry_calibration">בחרו שלוש נקודות שונות. התחילו בסימן 1.</string>
     <string name="camera_off">המצלמה כבויה</string>
     <string name="camera_start">בדיקת מצלמה</string>

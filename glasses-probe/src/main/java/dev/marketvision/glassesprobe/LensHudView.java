@@ -96,7 +96,7 @@ final class LensHudView extends View {
             int width = Math.max(1, Math.min(limit, (int) Math.ceil(Layout.getDesiredWidth(label, textPaint))));
             return StaticLayout.Builder.obtain(label, 0, label.length(), textPaint, width)
                 .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR).setEllipsize(TextUtils.TruncateAt.END)
-                .setMaxLines(1).setIncludePad(false).build();
+                .setMaxLines(2).setIncludePad(false).build();
         });
         float width = layout.getWidth() + 2 * pad;
         float height = layout.getHeight() + 2 * pad;
