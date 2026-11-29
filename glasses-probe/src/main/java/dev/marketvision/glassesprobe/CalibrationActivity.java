@@ -9,6 +9,7 @@ import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.drawable.InsetDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -32,6 +33,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.activity.result.ActivityResultLauncher;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
@@ -51,6 +53,8 @@ public final class CalibrationActivity extends ComponentActivity {
     private static final List<String> LANGUAGES = List.of("", "en", "he", "ar", "ru");
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final HudNavigation navigation = new HudNavigation();
+    private final List<Button> hudButtons = new ArrayList<>();
     private ProcessCameraProvider provider;
     private ImageAnalysis analysis;
     private BarcodeProbeAnalyzer barcodeAnalyzer;
@@ -169,6 +173,7 @@ public final class CalibrationActivity extends ComponentActivity {
         actions = controls(layout);
         Runnable requestPermission = () -> permission.launch(Manifest.permission.CAMERA);
         toggle = control(actions, R.string.camera_start, () -> toggleCamera(CameraMode.FRAMES, requestPermission));
+        toggle.setFocusableInTouchMode(true);
         scan = control(actions, R.string.scan_start, () -> toggleCamera(CameraMode.BARCODE, requestPermission));
         settings = control(actions, R.string.settings, () -> setPositionEditing(true));
 
@@ -189,9 +194,6 @@ public final class CalibrationActivity extends ComponentActivity {
         down = control(adjustments, R.string.position_down, () -> changePosition(positionSteps + 1));
         done = control(adjustments, R.string.position_done, () -> setPositionEditing(false));
         done.setFocusableInTouchMode(true);
-        for (Button button : new Button[] {up, center, down, done}) {
-            button.setOnKeyListener((view, key, event) -> handlePositionKey(key, event));
-        }
         adjustments.setVisibility(View.GONE);
 
         topSpace = new View(this);
@@ -199,7 +201,7 @@ public final class CalibrationActivity extends ComponentActivity {
         screen.addView(topSpace, weightedHeight(TRAVEL_PERCENT));
         screen.addView(layout, weightedHeight(100 - 2 * TRAVEL_PERCENT));
         screen.addView(bottomSpace, weightedHeight(TRAVEL_PERCENT));
-        FrameLayout root = new FrameLayout(this);
+        FrameLayout root = new HudFrame();
         root.addView(screen, new FrameLayout.LayoutParams(-1, -1));
         LensHudView overlay = new LensHudView(this);
         root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
@@ -234,19 +236,32 @@ public final class CalibrationActivity extends ComponentActivity {
         }
     }
 
-    private boolean handlePositionKey(int key, KeyEvent event) {
-        int step = switch (key) {
-            case KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP -> -1;
-            case KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN -> 1;
-            default -> 0;
-        };
-        boolean select = key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_DPAD_CENTER;
-        if (step == 0 && !select) return false;
-        if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-            if (select) setPositionEditing(false);
-            else changePosition(positionSteps + step);
+    private boolean navigateHud(KeyEvent event) {
+        int step = direction(event);
+        if (step == 0) return false;
+        if (startsStep(event, step)) {
+            int current = hudButtons.indexOf(getCurrentFocus());
+            if (current < 0) current = step > 0 ? -1 : hudButtons.size();
+            for (int index = current + step; index >= 0 && index < hudButtons.size(); index += step) {
+                Button button = hudButtons.get(index);
+                if (button.isEnabled() && button.isShown() && button.requestFocus()) break;
+            }
         }
         return true;
+    }
+
+    private int direction(KeyEvent event) {
+        // RV101 reports a new temple contact before emitting its direction keys.
+        if (event.getKeyCode() == KeyEvent.KEYCODE_NOTIFICATION && event.getScanCode() == 204
+                && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            navigation.reset();
+        }
+        return HudNavigation.direction(event.getKeyCode());
+    }
+
+    private boolean startsStep(KeyEvent event, int step) {
+        return event.getAction() == KeyEvent.ACTION_DOWN
+            && navigation.step(step, event.getRepeatCount(), event.getEventTime());
     }
 
     @Override
@@ -261,6 +276,7 @@ public final class CalibrationActivity extends ComponentActivity {
 
     @Override
     protected void onPause() {
+        navigation.reset();
         voice.pause();
         if (pairing) cancelPairing();
         stopCamera(R.string.camera_off);
@@ -281,7 +297,7 @@ public final class CalibrationActivity extends ComponentActivity {
             return;
         }
         if (wearable.isPaired()) {
-            new AlertDialog.Builder(this)
+            showHudDialog(new AlertDialog.Builder(this)
                 .setMessage(R.string.pair_disconnect_message)
                 .setPositiveButton(R.string.pair_disconnect, (dialog, button) -> {
                     pairPhone.setEnabled(false);
@@ -292,8 +308,7 @@ public final class CalibrationActivity extends ComponentActivity {
                         updateCameraControls();
                     });
                 })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+                .setNegativeButton(android.R.string.cancel, null), AlertDialog.BUTTON_NEGATIVE);
             return;
         }
         pairing = true;
@@ -326,7 +341,7 @@ public final class CalibrationActivity extends ComponentActivity {
         var settings = getSharedPreferences(UI_PREFERENCES, MODE_PRIVATE);
         int selected = LANGUAGES.indexOf(settings.getString(UI_LANGUAGE, ""));
         CharSequence[] choices = {getString(R.string.language_system), "English", "עברית", "العربية", "Русский"};
-        new AlertDialog.Builder(this)
+        showHudDialog(new AlertDialog.Builder(this)
             .setTitle(R.string.language_setting)
             .setSingleChoiceItems(choices, selected, (dialog, index) -> {
                 dialog.dismiss();
@@ -334,7 +349,7 @@ public final class CalibrationActivity extends ComponentActivity {
                     settings.edit().putString(UI_LANGUAGE, LANGUAGES.get(index)).apply();
                     recreate();
                 }
-            }).setNegativeButton(android.R.string.cancel, null).show();
+            }).setNegativeButton(android.R.string.cancel, null), 0);
     }
 
     private void showMarketDetails() {
@@ -343,17 +358,54 @@ public final class CalibrationActivity extends ComponentActivity {
 
     private void showMarketDetails(List<String> codes, boolean spoken) {
         if (codes.isEmpty()) return;
-        var dialog = new AlertDialog.Builder(this)
+        var dialog = showHudDialog(new AlertDialog.Builder(this)
             .setTitle(codes.size() == 1 ? R.string.market_details : R.string.market_compare)
             .setMessage(R.string.market_loading_details)
             .setPositiveButton(R.string.position_done, null)
-            .setNeutralButton(R.string.voice_action, (ignored, button) -> requestVoice(codes))
-            .show();
+            .setNeutralButton(R.string.voice_action, (ignored, button) -> requestVoice(codes)),
+            AlertDialog.BUTTON_POSITIVE);
         market.details(codes, result -> {
             if (!dialog.isShowing()) return;
             dialog.setMessage(result);
             if (spoken) voice.speak(result.substring(0, Math.min(result.length(), 360)));
         });
+    }
+
+    private AlertDialog showHudDialog(AlertDialog.Builder builder, int preferredButton) {
+        AlertDialog dialog = builder.create();
+        dialog.show();
+        for (int which : new int[] {AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL, AlertDialog.BUTTON_POSITIVE}) {
+            Button button = dialog.getButton(which);
+            if (button != null) styleHudButton(button);
+        }
+        var list = dialog.getListView();
+        if (list != null) {
+            list.setSelector(R.drawable.hud_list_cursor);
+            list.setDrawSelectorOnTop(true);
+            list.requestFocus();
+            if (list.getCheckedItemPosition() >= 0) list.setSelection(list.getCheckedItemPosition());
+        } else {
+            Button button = dialog.getButton(preferredButton);
+            if (button != null) {
+                button.setFocusableInTouchMode(true);
+                button.requestFocus();
+            }
+        }
+        dialog.setOnKeyListener((ignored, key, event) -> {
+            int step = direction(event);
+            if (step == 0) return false;
+            if (!startsStep(event, step)) return true;
+            boolean vertical = list != null && (list.hasFocus() || step < 0);
+            int normalized = vertical
+                ? (step > 0 ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP)
+                : (step > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT);
+            KeyEvent moved = new KeyEvent(event.getDownTime(), event.getEventTime(),
+                KeyEvent.ACTION_DOWN, normalized, 0, event.getMetaState());
+            var window = dialog.getWindow();
+            if (window != null && !window.superDispatchKeyEvent(moved)) dialog.onKeyDown(normalized, moved);
+            return true;
+        });
+        return dialog;
     }
 
     private void requestVoice(List<String> codes) {
@@ -405,13 +457,33 @@ public final class CalibrationActivity extends ComponentActivity {
 
     private Button control(LinearLayout row, int label, Runnable action) {
         Button button = new Button(this);
-        button.setTextColor(GREEN);
+        styleHudButton(button);
         button.setText(label);
         button.setAllCaps(false);
         button.setOnClickListener(view -> action.run());
         row.addView(button, new LinearLayout.LayoutParams(
             0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        hudButtons.add(button);
         return button;
+    }
+
+    private void styleHudButton(Button button) {
+        int gap = Math.round(3 * getResources().getDisplayMetrics().density);
+        button.setBackgroundTintList(null);
+        button.setBackground(new InsetDrawable(ContextCompat.getDrawable(this, R.drawable.hud_button), gap));
+        button.setTextColor(getColorStateList(R.color.hud_button_text));
+        button.setDefaultFocusHighlightEnabled(false);
+    }
+
+    private final class HudFrame extends FrameLayout {
+        HudFrame() {
+            super(CalibrationActivity.this);
+        }
+
+        @Override
+        public boolean dispatchKeyEvent(KeyEvent event) {
+            return navigateHud(event) || super.dispatchKeyEvent(event);
+        }
     }
 
     private LinearLayout.LayoutParams weightedHeight(int percent) {

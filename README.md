@@ -100,7 +100,9 @@ The Pixel 7 Pro virtual camera saw two distinct EAN-13 targets in one scene. Bot
 
 `glasses-probe` is a separate calibration APK for the display-equipped Rokid Glasses RV101. Build it with `.\gradlew.bat :glasses-probe:assembleDebug :glasses-probe:lintDebug`. It draws five alignment marks, reports the Android viewport, and measures frame size, callback rate and first-frame delay after **Start camera test**. It closes each frame without recording or transmitting it. The frame rate measures delivered callbacks during the probe.
 
-Open **Settings** to adjust **Display position**. **Up**, **Down** and **Center** apply immediately, and **Done** returns to the camera controls. Directional keys adjust the position while the setting is open. The probe controls start 6% higher and can move up to 12% in either direction from center. The choice is saved on the glasses.
+A filled green button shows the current focus. Swipe to move one button at a time, including between rows, then tap the temple to activate it. Unfocused buttons have a dark fill and green outline. Both app launchers show a green shopping basket.
+
+Open **Settings** to adjust **Display position**. Swipe to **Up**, **Down** or **Center** and tap to apply. **Done** returns to the camera controls. The probe controls start 6% higher and can move up to 12% in either direction from center. The choice is saved on the glasses.
 
 For a barcode test, position one EAN-13, EAN-8 or UPC-A product barcode in view and select **Scan barcode**. The HUD shows the first code confirmed in two consecutive analysis results, elapsed time from the first camera frame to that read, frame size and frames analyzed per second. Select **Stop scanning** between products to take a fresh measurement. The decoder runs locally. The Pixel 7 Pro virtual camera decoded a known EAN-13 in this mode. It displayed no code with the target out of sight, cleared the read on restart, and released the camera on stop and exit. The RV101 wearer confirmed a correct retail barcode read. Wearable barcode throughput remains to be measured.
 
