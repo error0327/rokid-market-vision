@@ -41,9 +41,15 @@ def identify(market, names):
     snapshots = tuple((row["branch_key"], row["published_at"]) for row in market.coverage())
     items = catalog(market, snapshots, int(time.monotonic() // 60))
     matches = []
+    ambiguous = []
     for index, text in enumerate(names):
         products = items.get(name_key(text), {})
         if len(products) == 1:
             code, name = next(iter(products.items()))
             matches.append({"index": index, "code": code, "name": name})
-    return matches
+        elif products:
+            ambiguous.append(index)
+    result = {"matches": matches}
+    if ambiguous:
+        result["ambiguous"] = ambiguous
+    return result

@@ -13,3 +13,4 @@ dependencyResolutionManagement {
 rootProject.name = 'MarketVisionAI'
 include ':app'
 include ':glasses-probe'
+include ':phone-link'

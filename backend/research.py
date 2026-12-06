@@ -9,10 +9,12 @@ import httpx
 from pydantic import BaseModel, Field
 
 from backend.catalog import name_key
+from backend.domain import barcode
 
 
 class ResearchQuery(BaseModel):
-    title: str = Field(min_length=7, max_length=96)
+    title: str = Field(default="", max_length=96)
+    code: str | None = Field(default=None, pattern=r"^[0-9]{8,14}$")
 
 
 class PlainText(HTMLParser):
@@ -55,10 +57,12 @@ def schemas(hit):
             yield from (item for item in graph if isinstance(item, dict))
 
 
-def product_results(query, hits):
+def product_results(query, hits, code=None):
     exact = name_key(query)
-    if not exact:
+    identity = barcode(code) if code else None
+    if not exact and not identity:
         return None
+    matches = []
     for hit in hits:
         if not isinstance(hit, dict) or not isinstance(hit.get("url"), str):
             continue
@@ -73,11 +77,26 @@ def product_results(query, hits):
             if kind != "Product" and not (isinstance(kind, list) and "Product" in kind):
                 continue
             name = text(product.get("name"), 160)
-            if name_key(name) == exact:
-                return {"name": name, "description": text(product.get("description"), 230),
-                        "url": hit["url"], "source": page.hostname,
-                        "rating": aggregate_rating(product.get("aggregateRating"))}
-    return None
+            if not name:
+                continue
+            codes = {found for field in ("gtin", "gtin8", "gtin12", "gtin13", "gtin14")
+                     if (found := barcode(str(product.get(field, ""))))}
+            matches_code = identity is not None and codes == {identity}
+            if identity and codes and not matches_code:
+                continue
+            if not matches_code and (not exact or name_key(name) != exact):
+                continue
+            matches.append((codes, {"name": name, "description": text(product.get("description"), 230),
+                                    "url": hit["url"], "source": page.hostname,
+                                    "rating": aggregate_rating(product.get("aggregateRating"))}))
+    if not matches:
+        return None
+    candidates = set().union(*(codes for codes, _ in matches))
+    if len(candidates) > 1:
+        return None
+    codes, best = max(matches, key=lambda match: (bool(match[0]),
+                   bool(match[1]["description"]) + bool(match[1]["rating"])))
+    return {**best, "code": next(iter(codes), None)}
 
 
 request_lock = Lock()
@@ -85,7 +104,7 @@ next_request = 0.0
 
 
 @lru_cache(maxsize=192)
-def search_brave(query, key, cache_period):
+def search_brave(title, code, key, cache_period):
     global next_request
     if not request_lock.acquire(timeout=1):
         raise httpx.RequestError("Product search is busy")
@@ -97,23 +116,23 @@ def search_brave(query, key, cache_period):
         request_lock.release()
     response = httpx.get(
         "https://api.search.brave.com/res/v1/web/search",
-        params={"q": f'"{query}"', "country": "IL", "result_filter": "web", "count": 5, "safesearch": "strict"},
+        params={"q": f'"{title or code}"', "country": "IL", "result_filter": "web", "count": 5, "safesearch": "strict"},
         headers={"Accept": "application/json", "X-Subscription-Token": key},
         timeout=5,
     )
     response.raise_for_status()
-    return product_results(query, response.json().get("web", {}).get("results", []))
+    return product_results(title, response.json().get("web", {}).get("results", []), code)
 
 
-def research(title):
+def research(title, code=None):
     key = os.getenv("MARKET_BRAVE_SEARCH_KEY")
     if not key:
         return {"status": "unconfigured", "product": None}
     query = name_key(title)
-    if not query:
+    if not query and not (code and barcode(code)):
         return {"status": "no_match", "product": None}
     try:
-        product = search_brave(query, key, int(time.monotonic() // 600))
+        product = search_brave(query, code, key, int(time.monotonic() // 600))
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
         return {"status": "unavailable", "product": None}
     return {"status": "found" if product else "no_match", "product": product}

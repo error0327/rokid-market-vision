@@ -34,7 +34,8 @@ def tags(value):
 @lru_cache(maxsize=512)
 def food_facts(code, language, time_bucket):
     fields = ["code", "product_name", f"product_name_{language}", "brands", "quantity", "ingredients_text",
-              f"ingredients_text_{language}", "allergens_tags", "traces_tags", "nutriments", "last_modified_t"]
+              f"ingredients_text_{language}", "allergens_tags", "traces_tags", "nutriments", "last_modified_t",
+              "image_front_small_url"]
     agent = os.getenv("MARKET_OFF_USER_AGENT", "MarketVisionAI/0.1 (https://github.com/error0327)")
     with httpx.Client(timeout=5, headers={"User-Agent": agent}) as client:
         for candidate in lookup_codes(code):
@@ -60,6 +61,7 @@ def food_facts(code, language, time_bucket):
                 "allergens": tags(record.get("allergens_tags")), "traces": tags(record.get("traces_tags")),
                 "nutrition": nutrition,
                 "source_url": f"{OFF}/product/{candidate}",
+                "image_url": text(record.get("image_front_small_url")),
                 "updated_at": datetime.fromtimestamp(modified, UTC).isoformat()
                 if type(modified) is int and 0 < modified < 4_102_444_800 else None,
             }

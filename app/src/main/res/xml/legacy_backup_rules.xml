@@ -1,5 +1,6 @@
 <full-backup-content>
     <exclude domain="root" path="." />
     <exclude domain="sharedpref" path="glasses_session.xml" />
+    <exclude domain="sharedpref" path="glasses_activity.xml" />
     <exclude domain="sharedpref" path="rokid_install.xml" />
 </full-backup-content>

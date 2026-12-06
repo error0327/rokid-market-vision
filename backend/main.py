@@ -14,7 +14,7 @@ from backend.providers import cache_window, cheapersal, food_facts
 from backend.research import ResearchQuery, research
 from backend.store import MarketStore
 from backend.vision import analyze, image_request
-from backend.wearable import PairClaim, ShoppingContext, WearableStore, credential
+from backend.wearable import DisplayBatch, PairClaim, ShoppingContext, WearableStore, credential
 
 app = FastAPI(title="Market Vision API", version="0.1.0")
 market = MarketStore(Path(os.getenv("MARKET_DB", "var/market.sqlite")))
@@ -127,16 +127,29 @@ def revoke_session(authorization: str | None = Header(None)):
     return Response(status_code=204)
 
 
+@app.post("/v1/wearable/activity", status_code=204)
+def save_wearable_activity(batch: DisplayBatch, authorization: str | None = Header(None)):
+    WearableStore(market).save_activity(credential(authorization), batch.events)
+    return Response(status_code=204)
+
+
+@app.get("/v1/wearable/activity")
+def wearable_activity(authorization: str | None = Header(None)):
+    return WearableStore(market).activity(credential(authorization))
+
+
 @app.post("/v1/wearable/identify")
 def identify_packages(package: PackageNames, authorization: str | None = Header(None)):
     WearableStore(market).context(credential(authorization))
-    return {"matches": identify(market, package.names)}
+    return identify(market, package.names)
 
 
 @app.post("/v1/wearable/research")
 def research_package(package: ResearchQuery, authorization: str | None = Header(None)):
     WearableStore(market).context(credential(authorization))
-    return research(package.title)
+    if package.code is not None:
+        verified_code(package.code)
+    return research(package.title, package.code)
 
 
 @app.get("/v1/wearable/lookup/{code}")

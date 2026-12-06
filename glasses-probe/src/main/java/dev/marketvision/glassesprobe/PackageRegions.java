@@ -38,17 +38,27 @@ final class PackageRegions {
     }
 
     record Line(String text, Box bounds) {}
-    record Region(Box bounds, String title, List<String> queries) {}
+    record Proposal(Box bounds, Integer detectorId) {}
+    record Region(Box bounds, String title, List<String> queries, Integer detectorId, List<String> readings) {}
 
-    static List<Region> find(List<Line> lines, List<Box> proposals) {
+    static List<Region> find(List<Line> lines, List<Proposal> proposals) {
+        return findCandidates(lines, proposals).stream().limit(2)
+            .sorted(Comparator.comparingDouble(region -> region.bounds().center().x()))
+            .collect(Collectors.toList());
+    }
+
+    static List<Region> findCandidates(List<Line> lines, List<Proposal> proposals) {
         List<Line> remaining = new ArrayList<>(lines);
         List<Region> regions = new ArrayList<>();
-        proposals.stream().filter(box -> box.width() > .07 && box.height() > .07 && box.area() < .55)
-            .sorted(Comparator.comparingDouble(Box::area)).forEach(box -> {
+        proposals.stream().filter(proposal -> {
+            var box = proposal.bounds();
+            return box.width() > .07 && box.height() > .07 && box.area() < .55;
+        }).sorted(Comparator.comparingDouble(proposal -> proposal.bounds().area())).forEach(proposal -> {
+                var box = proposal.bounds();
                 if (regions.stream().anyMatch(region -> region.bounds().overlap(box) > .55)) return;
                 List<Line> inside = remaining.stream().filter(line -> box.contains(line.bounds().center()))
                     .collect(Collectors.toList());
-                regions.add(region(box, inside));
+                regions.add(region(box, inside, proposal.detectorId()));
                 remaining.removeAll(inside);
             });
         remaining.sort(Comparator.comparingDouble((Line line) -> line.bounds().area()).reversed());
@@ -67,13 +77,13 @@ final class PackageRegions {
             }
             Box labelArea = bounds.padded(.035, .06);
             if (regions.stream().noneMatch(region -> region.bounds().overlap(labelArea) > .65)) {
-                regions.add(region(labelArea, group));
+                regions.add(region(labelArea, group, null));
             }
         }
         return regions.stream()
-            .sorted(Comparator.comparing((Region region) -> region.title().isBlank())
+            .sorted(Comparator.comparing((Region region) -> region.detectorId() == null)
+                .thenComparing(region -> region.title().isBlank())
                 .thenComparing(Comparator.comparingDouble((Region region) -> region.bounds().area()).reversed()))
-            .limit(2).sorted(Comparator.comparingDouble(region -> region.bounds().center().x()))
             .collect(Collectors.toList());
     }
 
@@ -83,8 +93,8 @@ final class PackageRegions {
             && Math.abs(first.center().x() - second.center().x()) < .22;
     }
 
-    private static Region region(Box bounds, List<Line> evidence) {
-        if (evidence.isEmpty()) return new Region(bounds, "", List.of());
+    static Region region(Box bounds, List<Line> evidence, Integer detectorId) {
+        if (evidence.isEmpty()) return new Region(bounds, "", List.of(), detectorId, List.of());
         List<Line> main = evidence.stream().sorted(Comparator.comparingDouble((Line row) -> row.bounds().area())
             .reversed()).limit(3).collect(Collectors.toList());
         main.sort(Comparator.comparingDouble(row -> row.bounds().top()));
@@ -93,6 +103,8 @@ final class PackageRegions {
         if (title.length() <= 96) queries.add(title);
         main.forEach(line -> queries.add(line.text()));
         if (title.length() > 96) title = main.get(0).text();
-        return new Region(bounds, title, List.copyOf(queries));
+        List<String> readings = evidence.stream().sorted(Comparator.comparingDouble(line -> line.bounds().top()))
+            .map(Line::text).distinct().limit(16).collect(Collectors.toList());
+        return new Region(bounds, title, List.copyOf(queries), detectorId, readings);
     }
 }

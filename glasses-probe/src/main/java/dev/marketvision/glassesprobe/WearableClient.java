@@ -1,5 +1,6 @@
 package dev.marketvision.glassesprobe;
 
+import dev.marketvision.link.RelayProtocol;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -16,6 +17,12 @@ import java.util.TreeMap;
 
 final class WearableClient {
     private static final String ROOT = "/v1/wearable";
+    private record Transport(boolean required, PhoneHotspot link) {}
+    private volatile Transport transport = new Transport(false, null);
+
+    void useHotspot(boolean required, PhoneHotspot link) {
+        transport = new Transport(required, link);
+    }
 
     static final class HttpError extends IOException {
         final int status;
@@ -29,12 +36,12 @@ final class WearableClient {
     record Pairing(String code, String token, int expiresIn) {}
     record NameMatch(String code, String name) {}
     record Rating(double value, double outOf, int count) {}
-    record WebFacts(String name, String description, String source, String url, Rating rating) {}
+    record WebFacts(String name, String description, String source, String url, Rating rating, String code) {}
     record Research(String status, WebFacts facts) {}
     record Offer(String name, String price, String chain, String branch, String source, String publishedAt,
                  String updatedAt, String freshness, Map<String, String> units, String promotion) {}
-    record Product(String name, String ingredients, List<String> allergens, List<String> traces,
-                   Map<String, String> nutrition) {}
+    record Product(String name, String quantity, String ingredients, List<String> allergens, List<String> traces,
+                   Map<String, String> nutrition, String sourceUrl, String imageUrl) {}
     record Lookup(String code, String city, List<Offer> offers, Product product, boolean available) {
         Offer recentOffer() {
             return offers.stream().filter(offer -> "fresh".equals(offer.freshness())).findFirst().orElse(null);
@@ -42,13 +49,33 @@ final class WearableClient {
     }
 
     Pairing start() throws IOException, JSONException {
-        JSONObject response = request("POST", "/pairings", null);
+        JSONObject response = directRequest("POST", "/pairings", null, null);
         return new Pairing(response.getString("code"), response.getString("token"),
             response.getInt("expires_in"));
     }
 
     boolean paired(String token) throws IOException, JSONException {
-        return request("GET", "/session", token).getBoolean("paired");
+        return directRequest("GET", "/session", token, null).getBoolean("paired");
+    }
+
+    String pairWithPhone(PhoneHotspot link, String code) throws IOException, JSONException {
+        String token = fromPhone(link.exchange(new RelayProtocol.Request("POST", "/pair", code, "")))
+            .getString("token");
+        if (!RelayProtocol.credential(token) ||
+                !fromPhone(link.exchange(new RelayProtocol.Request("GET", "/session", token, ""))).getBoolean("paired")) {
+            throw new IOException("Phone did not confirm pairing");
+        }
+        return token;
+    }
+
+    private static JSONObject fromPhone(RelayProtocol.Response response) throws IOException, JSONException {
+        if (response.status() == 204) return new JSONObject();
+        if (response.status() != 200) throw new HttpError(response.status());
+        return new JSONObject(response.body());
+    }
+
+    void publishActivity(String token, JSONArray events) throws IOException, JSONException {
+        request("POST", "/activity", token, new JSONObject().put("events", events));
     }
 
     void revoke(String token) throws IOException, JSONException {
@@ -57,7 +84,8 @@ final class WearableClient {
 
     Map<String, NameMatch> identify(String token, List<String> names) throws IOException, JSONException {
         JSONObject body = new JSONObject().put("names", new JSONArray(names));
-        JSONArray matches = request("POST", "/identify", token, body).getJSONArray("matches");
+        JSONObject reply = request("POST", "/identify", token, body);
+        JSONArray matches = reply.getJSONArray("matches");
         Map<String, NameMatch> result = new TreeMap<>();
         for (int index = 0; index < matches.length(); index++) {
             JSONObject row = matches.getJSONObject(index);
@@ -67,11 +95,17 @@ final class WearableClient {
                 result.put(names.get(input), new NameMatch(code, row.getString("name")));
             }
         }
+        JSONArray ambiguous = reply.optJSONArray("ambiguous");
+        for (int index = 0; ambiguous != null && index < ambiguous.length(); index++) {
+            int input = ambiguous.getInt(index);
+            if (input >= 0 && input < names.size()) result.put(names.get(input), new NameMatch(null, null));
+        }
         return result;
     }
 
-    Research research(String token, String title) throws IOException, JSONException {
-        JSONObject response = request("POST", "/research", token, new JSONObject().put("title", title));
+    Research research(String token, String title, String code) throws IOException, JSONException {
+        JSONObject body = new JSONObject().put("title", title).put("code", code);
+        JSONObject response = request("POST", "/research", token, body);
         JSONObject product = response.optJSONObject("product");
         WebFacts facts = null;
         if (product != null) {
@@ -79,7 +113,7 @@ final class WearableClient {
             Rating score = rating == null ? null : new Rating(rating.getDouble("value"),
                 rating.getDouble("out_of"), rating.getInt("count"));
             facts = new WebFacts(product.getString("name"), product.getString("description"),
-                product.getString("source"), product.getString("url"), score);
+                product.getString("source"), product.getString("url"), score, value(product, "code"));
         }
         return new Research(response.getString("status"), facts);
     }
@@ -102,8 +136,9 @@ final class WearableClient {
         }
         JSONObject facts = response.optJSONObject("product");
         Product product = facts == null ? null : new Product(value(facts, "name"),
-            value(facts, "ingredients"), strings(facts.optJSONArray("allergens")), strings(facts.optJSONArray("traces")),
-            fields(facts.optJSONObject("nutrition")));
+            value(facts, "quantity"), value(facts, "ingredients"), strings(facts.optJSONArray("allergens")),
+            strings(facts.optJSONArray("traces")),
+            fields(facts.optJSONObject("nutrition")), value(facts, "source_url"), value(facts, "image_url"));
         return new Lookup(code, response.getString("city"), List.copyOf(offers), product, market != null);
     }
 
@@ -112,6 +147,15 @@ final class WearableClient {
     }
 
     private JSONObject request(String method, String path, String token, JSONObject body)
+            throws IOException, JSONException {
+        Transport current = transport;
+        if (!current.required()) return directRequest(method, path, token, body);
+        if (current.link() == null) throw new IOException("Phone hotspot not connected");
+        return fromPhone(current.link().exchange(new RelayProtocol.Request(method, path, token,
+            body == null ? "" : body.toString())));
+    }
+
+    private JSONObject directRequest(String method, String path, String token, JSONObject body)
             throws IOException, JSONException {
         if (BuildConfig.API_URL.isBlank()) throw new IOException("Market service is unconfigured");
         String base = BuildConfig.API_URL.replaceFirst("/+$", "");

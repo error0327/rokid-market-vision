@@ -1,5 +1,7 @@
 package dev.marketvision.app
 
+import dev.marketvision.link.RelayProtocol
+
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -141,6 +143,25 @@ class MarketApi internal constructor(private val base: String, private val cache
         JSONObject(requireNotNull(request("/v1/wearable/claim", method = "POST", token = previous,
             body = context(city, language).put("code", code)))).getString("token")
 
+    internal fun startGlassesPairing(): JSONObject =
+        JSONObject(requireNotNull(request("/v1/wearable/pairings", method = "POST", expectedStatus = 201)))
+
+    internal fun relayGlasses(incoming: RelayProtocol.Request): RelayProtocol.Response {
+        require(incoming.wearable())
+        val body = incoming.body().takeIf { it.isNotEmpty() }?.let(::JSONObject)
+        return try {
+            val response = request("/v1/wearable" + incoming.path(), method = incoming.method(),
+                token = incoming.token(), body = body, limit = 1024 * 1024)
+            RelayProtocol.Response(if (response == null) 204 else 200, response.orEmpty())
+        } catch (error: MarketHttpError) {
+            RelayProtocol.Response(error.status, "")
+        }
+    }
+
+    internal fun glassesActivity(token: String): JSONObject = JSONObject(requireNotNull(
+        request("/v1/wearable/activity", token = token, limit = 1024 * 1024)
+    ))
+
     fun updateGlasses(token: String, city: String, language: String) {
         request("/v1/wearable/context", method = "PUT", token = token, body = context(city, language))
     }
@@ -162,7 +183,8 @@ class MarketApi internal constructor(private val base: String, private val cache
     private fun get(path: String, allowMissing: Boolean = false) = request(path, allowMissing)
 
     private fun request(path: String, allowMissing: Boolean = false, method: String = "GET",
-                        token: String? = null, body: JSONObject? = null, readTimeout: Int = 12_000): String? {
+                        token: String? = null, body: JSONObject? = null, readTimeout: Int = 12_000,
+                        expectedStatus: Int = 200, limit: Int = Int.MAX_VALUE): String? {
         if (base.isBlank()) throw IOException("Market API URL is unset")
         val connection = URI.create(base.trimEnd('/') + path).toURL().openConnection() as HttpURLConnection
         try {
@@ -178,7 +200,17 @@ class MarketApi internal constructor(private val base: String, private val cache
                 connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             }
             return when (val status = connection.responseCode) {
-                200 -> connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                expectedStatus -> connection.inputStream.use { input ->
+                    val bytes = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        if (count > limit - bytes.size()) throw IOException("Market response exceeds limit")
+                        bytes.write(buffer, 0, count)
+                    }
+                    String(bytes.toByteArray(), Charsets.UTF_8)
+                }
                 204 -> null
                 404 -> if (allowMissing) null else throw MarketHttpError(status)
                 else -> throw MarketHttpError(status)

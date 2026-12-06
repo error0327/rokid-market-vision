@@ -1,4 +1,5 @@
 import unittest
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from tempfile import TemporaryDirectory
@@ -23,6 +24,30 @@ XML = b"""<Root><ChainID>7290027600007</ChainID><SubChainID>001</SubChainID><Sto
 
 
 class MarketTest(unittest.TestCase):
+    def test_web_research_keeps_the_best_complete_source_for_the_exact_variant(self):
+        name = "Example Cocoa 400 g"
+        code = "3017620422003"
+
+        def hit(slug, label, gtin, **fields):
+            return {"url": f"https://example.org/{slug}", "schemas": [
+                {"@type": "Product", "name": label, "gtin13": gtin, **fields},
+            ]}
+
+        hits = [
+            hit("wrong-variant", name, "036000291452", description="Different barcode"),
+            hit("name-only", name, code),
+            hit("complete", name, code, description="Cocoa spread for toast",
+                aggregateRating={"ratingValue": "4.2", "ratingCount": 37}),
+        ]
+        self.assertIsNone(product_results(name, hits))
+        match = product_results(name, hits, code)
+        self.assertEqual(match["code"], barcode(code))
+        self.assertEqual(match["description"], "Cocoa spread for toast")
+        self.assertEqual(match["rating"]["count"], 37)
+        self.assertEqual(match["url"], "https://example.org/complete")
+        self.assertEqual(product_results("", hits, code), match)
+        self.assertEqual(product_results(name, hits[1:]), match)
+
     def test_web_rating_belongs_to_exact_product_and_keeps_source(self):
         name = "Xiaomi 212W HyperCharge Power Bank 25000"
         url = "https://example.org/25000"
@@ -54,6 +79,41 @@ class MarketTest(unittest.TestCase):
             result = client.post(route + "/research", json=query, headers=headers)
             self.assertEqual(result.headers["Cache-Control"], "no-store")
             self.assertEqual(result.json(), {"status": "unconfigured", "product": None})
+
+    def test_wearable_research_can_resolve_a_name_to_a_sourced_branch_price(self):
+        branch, rows = parse_price_file(XML)
+        name = "Example Cocoa 400 g"
+        publisher_url = "https://publisher.example/cocoa-400g"
+        code = "3017620422003"
+        response = httpx.Response(200, request=httpx.Request("GET", "https://api.search.brave.com"), json={
+            "web": {"results": [{"url": publisher_url, "schemas": [{
+                "@type": "Product", "name": name, "gtin13": code, "description": "Cocoa spread for toast",
+                "aggregateRating": {"ratingValue": 4.2, "ratingCount": 37},
+            }]}]}
+        })
+        with TemporaryDirectory() as tmp:
+            market = MarketStore(Path(tmp) / "web-price.sqlite")
+            published = datetime.now(UTC).isoformat()
+            market.replace(branch, ("Example chain", "Example branch", "חיפה", "", "https://prices.example"),
+                           published, rows)
+            with patch.object(main, "market", market), patch.dict("os.environ", {
+                "MARKET_BRAVE_SEARCH_KEY": "test-product-research", "CHEAPERSAL_API_KEY": "",
+            }), patch("backend.research.httpx.get", return_value=response), TestClient(main.app) as client:
+                route = "/v1/wearable"
+                pending = client.post(route + "/pairings").json()
+                client.post(route + "/claim", json={"code": pending["code"], "city": "חיפה"}).raise_for_status()
+                headers = {"Authorization": "Bearer " + pending["token"]}
+                self.assertEqual(client.post(route + "/identify", headers=headers, json={"names": [name]}).json(),
+                                 {"matches": []})
+                facts = client.post(route + "/research", headers=headers, json={"title": name}).json()["product"]
+                self.assertEqual((facts["code"], facts["url"], facts["rating"]["count"]),
+                                 (barcode(code), publisher_url, 37))
+                self.assertEqual(client.post(route + "/research", headers=headers, json={"code": "12345678"}).status_code,
+                                 422)
+                result = client.get(f"{route}/lookup/{facts['code']}", headers=headers).json()
+                offer = result["market"]["offers"][0]
+                self.assertEqual((offer["price"], offer["branch"], offer["published_at"], offer["source"]),
+                                 ("8.00", "Example branch", published, "official"))
 
     def test_normalizes_and_validates_gtin(self):
         self.assertEqual(barcode("036000291452"), "00036000291452")
@@ -146,6 +206,43 @@ class MarketTest(unittest.TestCase):
                 self.assertEqual(client.delete(route + "/session", headers=phone).status_code, 204)
                 self.assertEqual(client.get(route + "/session", headers=glasses).status_code, 401)
 
+    def test_wearable_activity_upserts_rendered_revisions_and_scopes_them_to_the_pair(self):
+        with TemporaryDirectory() as tmp:
+            market = MarketStore(Path(tmp) / "activity.sqlite")
+            with patch.object(main, "market", market), TestClient(main.app) as client:
+                route = "/v1/wearable"
+                path = route + "/activity"
+                def pair():
+                    offer = client.post(route + "/pairings").json()
+                    glasses = {"Authorization": "Bearer " + offer["token"]}
+                    phone = client.post(route + "/claim", json={"code": offer["code"]}).json()
+                    return glasses, {"Authorization": "Bearer " + phone["token"]}
+
+                glasses, phone = pair()
+                other_glasses, other_phone = pair()
+                at = int(datetime.now(UTC).timestamp() * 1000)
+                first = {"id": "3ad9d5f7-2942-49bc-811d-957b36ce38b7", "revision": 1,
+                         "shown_at": at, "name": "Test pasta", "primary": "500 g"}
+                updated = first | {"revision": 2, "primary": "₪7.90", "has_price": True,
+                                   "code": "3017620422003", "branch": "Test branch", "provider": "official"}
+                self.assertEqual(client.post(path, headers=phone, json={"events": [first]}).status_code, 401)
+                self.assertEqual(client.get(path, headers=glasses).status_code, 401)
+                self.assertEqual(client.post(path, headers=glasses, json={"events": [first]}).status_code, 204)
+                self.assertEqual(client.get(path, headers=phone).json()["events"][0]["primary"], "500 g")
+                for event in (updated, first, updated | {"revision": 3, "shown_at": at + 1}):
+                    self.assertEqual(client.post(path, headers=glasses, json={"events": [event]}).status_code, 204)
+                history = client.get(path, headers=phone).json()
+                self.assertIsNotNone(history["last_seen"])
+                self.assertEqual(len(history["events"]), 1)
+                self.assertEqual(history["events"][0]["primary"], "₪7.90")
+                self.assertEqual(history["events"][0]["shown_at"], at)
+                self.assertEqual(client.get(path, headers=other_phone).json()["events"], [])
+                self.assertEqual(client.post(path, headers=other_glasses, json={"events": [first] * 7}).status_code, 422)
+                self.assertEqual(client.delete(route + "/session", headers=phone).status_code, 204)
+                self.assertEqual(client.get(path, headers=phone).status_code, 401)
+                with closing(market.connect()) as db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM wearable_activity").fetchone()[0], 0)
+
     def test_wearable_resolves_only_unambiguous_visible_product_names(self):
         branch, rows = parse_price_file(XML)
         with TemporaryDirectory() as tmp:
@@ -168,7 +265,7 @@ class MarketTest(unittest.TestCase):
                 result = client.post(route + "/identify", headers=headers, json=names)
                 self.assertEqual(result.json(), {"matches": [
                     {"index": 0, "code": barcode("3017620422003"), "name": "Example Cocoa 400g"}
-                ]})
+                ], "ambiguous": [1]})
                 market.replace(branch, meta, (now + timedelta(seconds=1)).isoformat(), [])
                 self.assertEqual(client.post(route + "/identify", headers=headers, json=names).json(),
                                  {"matches": []})

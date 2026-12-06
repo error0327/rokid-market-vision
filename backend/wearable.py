@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 import secrets
 import time
@@ -21,6 +22,30 @@ class ShoppingContext(BaseModel):
 
 class PairClaim(ShoppingContext):
     code: str = Field(min_length=10, max_length=10)
+
+
+class DisplayEvent(BaseModel):
+    id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+    revision: int = Field(ge=1, le=10000)
+    shown_at: int = Field(gt=0, lt=4102444800000)
+    name: str = Field(min_length=1, max_length=240)
+    primary: str = Field(default="", max_length=400)
+    secondary: str = Field(default="", max_length=240)
+    footnote: str = Field(default="", max_length=400)
+    has_price: bool = False
+    code: str | None = Field(default=None, pattern=r"^[0-9]{8,14}$")
+    chain: str | None = Field(default=None, max_length=120)
+    branch: str | None = Field(default=None, max_length=200)
+    provider: str | None = Field(default=None, max_length=120)
+    published_at: str | None = Field(default=None, max_length=80)
+    web_source: str | None = Field(default=None, max_length=255)
+    web_url: str | None = Field(default=None, max_length=1000)
+    catalog_url: str | None = Field(default=None, max_length=300)
+    image_url: str | None = Field(default=None, max_length=350)
+
+
+class DisplayBatch(BaseModel):
+    events: list[DisplayEvent] = Field(max_length=6)
 
 
 def digest(value):
@@ -103,6 +128,59 @@ class WearableStore:
         with closing(self.market.connect()) as db, db:
             if self.table_exists(db):
                 db.execute("DELETE FROM wearable_sessions WHERE phone=? OR glasses=?", (token, token))
+
+    def save_activity(self, glasses, events):
+        now = int(time.time())
+        with closing(self.market.connect()) as db, db:
+            self.prepare_activity(db)
+            db.execute("BEGIN IMMEDIATE")
+            scope = self.activity_owner(db, "glasses", glasses, now)
+            for event in events:
+                db.execute("""INSERT INTO wearable_activity VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(owner, event_id) DO UPDATE SET revision=excluded.revision, payload=excluded.payload
+                    WHERE excluded.revision > wearable_activity.revision
+                      AND wearable_activity.shown_at=excluded.shown_at""",
+                    (scope, event.id, event.revision, event.shown_at, event.model_dump_json(exclude_none=True)))
+            if events:
+                db.execute("""DELETE FROM wearable_activity WHERE owner=? AND event_id NOT IN
+                    (SELECT event_id FROM wearable_activity WHERE owner=? ORDER BY shown_at DESC, event_id LIMIT 100)""",
+                    (scope, scope))
+            db.execute("""INSERT INTO wearable_presence VALUES (?, ?)
+                ON CONFLICT(owner) DO UPDATE SET seen_at=excluded.seen_at""", (scope, now * 1000))
+
+    def activity(self, phone):
+        with closing(self.market.connect()) as db, db:
+            self.prepare_activity(db)
+            db.execute("BEGIN")
+            scope = self.activity_owner(db, "phone", phone, int(time.time()))
+            rows = db.execute("""SELECT payload FROM wearable_activity WHERE owner=?
+                ORDER BY shown_at DESC, event_id LIMIT 100""", (scope,))
+            presence = db.execute("SELECT seen_at FROM wearable_presence WHERE owner=?", (scope,)).fetchone()
+            return {"events": [json.loads(row[0]) for row in rows], "last_seen": presence[0] if presence else None}
+
+    def prepare_activity(self, db):
+        if not self.table_exists(db):
+            raise HTTPException(401, "Wearable session expired")
+        db.executescript("""
+            CREATE TABLE IF NOT EXISTS wearable_activity (
+                owner TEXT NOT NULL, event_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                shown_at INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(owner, event_id));
+            CREATE TABLE IF NOT EXISTS wearable_presence (owner TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS delete_wearable_activity AFTER DELETE ON wearable_sessions
+            BEGIN
+                DELETE FROM wearable_activity WHERE owner=OLD.glasses;
+                DELETE FROM wearable_presence WHERE owner=OLD.glasses;
+            END;
+        """)
+
+    @staticmethod
+    def activity_owner(db, role, token, now):
+        column = "phone" if role == "phone" else "glasses"
+        row = db.execute(f"""SELECT glasses FROM wearable_sessions
+            WHERE {column}=? AND phone IS NOT NULL AND until>?""", (token, now)).fetchone()
+        if row is None:
+            raise HTTPException(401, "Wearable session expired")
+        return row[0]
 
     @staticmethod
     def table_exists(db):

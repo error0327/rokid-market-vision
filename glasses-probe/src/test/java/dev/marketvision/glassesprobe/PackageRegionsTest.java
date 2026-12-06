@@ -24,10 +24,11 @@ public class PackageRegionsTest {
     @Test
     public void exposesSeparateBoxesWhenOnlyOneHasReadableText() {
         var regions = PackageRegions.find(List.of(line("A readable name", .20, .30, .40, .34)),
-            List.of(new PackageRegions.Box(.10, .20, .50, .65),
-                    new PackageRegions.Box(.58, .19, .88, .71)));
+            List.of(new PackageRegions.Proposal(new PackageRegions.Box(.10, .20, .50, .65), 3),
+                    new PackageRegions.Proposal(new PackageRegions.Box(.58, .19, .88, .71), 4)));
         assertEquals(2, regions.size());
         assertEquals("A readable name", regions.get(0).title());
+        assertEquals(Integer.valueOf(3), regions.get(0).detectorId());
         assertTrue(regions.get(1).queries().isEmpty());
     }
 

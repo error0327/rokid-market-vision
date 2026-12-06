@@ -1,15 +1,23 @@
 # Market Vision AI
 
-An Android shopping assistant for the Israeli market. Phase 1 includes on-device barcode recognition, official branch price comparisons, Open Food Facts product details and a green HUD simulator. Add up to four products to compare their published prices. **Live product HUD** overlays labels for up to two visible barcodes in the phone camera preview.
+**Discontinued.** I stopped developing Market Vision after hitting a dead end with the Rokid RV101. The side-mounted camera made it hard to aim at a barcode or QR code and get a sharp image from a distance. The display covered too little of my view to reliably point to the right product on a shelf. I never verified a full two-product comparison with live prices in the aisle.
+
+You're welcome to fork this repository and continue the project in your own fork. [Read the development story and see the concept images](https://hit-arena.blogspot.com/2026/12/why-i-stopped-building-market-vision.html).
+
+## Where to pick up
+
+The last prototype moved from pointing at shelves to holding up one product at a time. Start with [HeldPackages.java](glasses-probe/src/main/java/dev/marketvision/glassesprobe/HeldPackages.java) for how it associates a package with a hand and [ProductCards.java](glasses-probe/src/main/java/dev/marketvision/glassesprobe/ProductCards.java) for how it keeps two results on screen. A useful first test is to pick up two similar products in succession and check that each card keeps the right identity and branch price.
+
+The [phone companion](app/) manages pairing and shopping history. The [phone link](phone-link/) connects it to the glasses. The [backend](backend/) uses Israeli grocery data. You'll need to run your own backend for live lookups. See the [architecture notes](docs/ARCHITECTURE.md) and [provider research](docs/RESEARCH.md) for details.
 
 ## The two apps
 
 | App | Runs on | What it does |
 | --- | --- | --- |
-| Market Vision AI | Android phone | Pair glasses, choose the shopping area, scan products, read packaging, compare branches, manage baskets and price alerts, and see detailed results. |
-| Market Vision · Rokid | Rokid RV101 | Open a live shopping view that looks for up to two products and keeps green name and price cards near their visual cues. Compare the products or use local voice where supported. |
+| Market Vision AI | Android phone | Review what the glasses showed, install or pair Rokid glasses, and set the shopping area and language. |
+| Market Vision · Rokid | Rokid RV101 | Lift up to two products to see their prices, ratings and available facts in fixed cards. Compare the products or use local voice where supported. |
 
-The phone supplies the shopping area and language during pairing. The glasses use their own network connection to reach the same HTTPS backend. The label position is computed on the glasses, and price requests carry the barcode rather than the camera image. Cloud packaging analysis is an optional, separate phone feature. Device acceptance for this integrated build is pending.
+The phone supplies the shopping area and language during pairing. With QR pairing, the glasses join the phone's private hotspot and the phone relays requests to the configured HTTPS backend using its own internet connection. Grip detection and packaging recognition run on the glasses. Price requests carry the barcode. The phone keeps recent Activity entries available offline. Device acceptance for this integrated build is pending.
 
 For a physical pilot, build both APKs against the same configured HTTPS endpoint:
 
@@ -21,19 +29,20 @@ For a physical pilot, build both APKs against the same configured HTTPS endpoint
 
 1. Connect the RV101 to Hi Rokid once. Leave Bluetooth and phone Wi-Fi on. Phone-led installation requires Android 12 or later.
 2. In **Market Vision AI → Rokid setup**, select **Install or update on glasses**. Approve Rokid's device-management prompt when it appears. The phone sends its bundled Market Vision APK, checks that the package is installed, and opens the setup screen in the lenses.
-3. If the lenses show a ten-character code, enter it in **Rokid setup** to finish pairing for prices. Use **Apply current area and language** after changing either.
+3. In **Rokid setup**, tap **Show pairing QR**. In the lenses, select **Pair phone** and use the live camera view in the box to get the entire QR in view. Approve the Wi-Fi join prompt if it appears. The phone shows when its private hotspot is waiting and when the glasses have connected. Pairing can finish while the price server is unreachable.
+4. Use **Settings → Apply current area and language** after changing either. When you finish shopping, tap **Stop hotspot** on the phone or use the notification. After stopping the hotspot, show and scan a new QR to reconnect. On previously paired glasses, select **Pause → Phone connection → Scan phone QR**.
 
-For later use, **Open on glasses** launches the installed wearable app from the phone. After camera permission is granted, the live view starts on launch. Hold up one or two products. Each detected region gets its own green box and shows the text read from the package while its catalog lookup runs. The detector uses object outlines when its model is available and packaging text regions as a fallback. Use **Details** for recognized text and product information, or **Compare** once two product identities are verified. Use **Pause** to stop the camera and reach diagnostics or the phone connection. **Settings → Recalibrate** can refine placement.
+Open Market Vision from the glasses launcher. After camera permission is granted, live view starts on launch. Hold the product with your grip and the front label or barcode in the camera view. One readable frame can open a card when the grip is clear. A small lift can help the app associate the package with your hand. After the card appears, turn or lower the product. The card stays for 20 seconds by default, and the camera keeps looking for another product. The two fixed slots fill independently. A third product takes the older slot. Use **Details** for sources and recognized text, or **Compare** once two product identities are verified. **Settings → Card time** changes the display duration for new cards. **Pause** opens the standalone barcode scan, camera diagnostics and phone connection.
 
 This route uses [Rokid's CXR-L SDK](https://developerdoc.rokid.com/sdk?lang=en). Hi Rokid supplies the authorized device link. Market Vision owns the installation flow, so the user skips the Toolbox and file picker. CXR-M is the documented direct-connect option and requires Rokid business access. An in-place update from phone build 0.3.2 was confirmed on an RV101, and the relaunched glasses app requested a pairing code from the local HTTPS backend.
 
-The debug phone build embeds the signed APK produced by the glasses module in the same build. For a release phone build, pass `-PmarketRokidReleaseApk=C:/path/to/signed-glasses.apk` with a signed glasses APK built against the same HTTPS endpoint. Use the original glasses signing key for updates. A release phone build without a bundled APK can open a previously installed app and pair for prices.
+The debug phone build embeds the signed APK produced by the glasses module in the same build. For a release phone build, pass `-PmarketRokidReleaseApk=C:/path/to/signed-glasses.apk` with a signed glasses APK built against the same HTTPS endpoint. Use the original glasses signing key for updates. A release phone build without a bundled APK can pair with an app already installed on the glasses.
 
 If the Rokid install service refuses a connection, close any other glasses installer connected to Hi Rokid and retry from Market Vision. Each attempt obtains the current grant from Rokid, and a transient service-bind failure gets one retry. Updates use the signed in-place install path and retain the settings stored on the glasses.
 
 ### Pair physical devices with the local backend
 
-The Rokid install uses a temporary connection for APK transfer. The glasses then need a route to the shared market server for their pairing code and prices. For development on a private LAN, connect the phone and glasses to the network that can reach the development computer. Substitute its private IPv4 address for `LAN_IP` in both commands.
+The Rokid install uses a temporary connection for APK transfer. QR pairing uses a separate hotspot created by Market Vision. With QR pairing, only the phone needs to be able to reach the market server. To use the manual pairing code instead, select **Use a code** in the lenses and **Use a pairing code** on the phone. Both devices need a route to the server for that flow. Substitute the development computer's private IPv4 address for `LAN_IP` in both commands.
 
 ```powershell
 python -m pip install cryptography
@@ -46,7 +55,7 @@ With the local server running, build the phone APK with the generated public CA 
 .\gradlew.bat :app:assembleDebug "-PmarketApiUrl=https://LAN_IP:8766" "-PmarketDebugCa=var/lan-https/LAN_IP/ca.pem"
 ```
 
-The private keys stay in the ignored `var` directory. The debug apps trust the local CA only for the configured host. Release builds use system certificate authorities. A phone hotspot can provide connectivity when both devices can reach the same market server through it.
+The private keys stay in the ignored `var` directory. The debug apps trust the local CA only for the configured host. Release builds use system certificate authorities. Away from the development LAN, configure a hosted HTTPS endpoint the phone can reach over mobile data.
 
 ## Run the backend
 
@@ -78,7 +87,7 @@ python -m backend.ingest --from-directory .\var\official-drop --source https://u
 | `MARKET_VISION_PROVIDER`, `MARKET_VISION_MODEL` | Optional cloud analysis adapter. Choose `openai` or `gemini` and a vision-capable model. |
 | `OPENAI_API_KEY` or `GEMINI_API_KEY` | Server-side credentials for the chosen provider. |
 | `MARKET_VISION_ACCESS_TOKEN` | Private access credential for optional packaging analysis over HTTPS. Use a random secret of at least 32 characters. |
-| `MARKET_BRAVE_SEARCH_KEY` | Optional server-side Brave Search API key. Enables source-linked product descriptions and structured publisher ratings when the wearer enables web search on the glasses. |
+| `MARKET_BRAVE_SEARCH_KEY` | Optional server-side Brave Search API key. Enables source-linked product descriptions, published GTINs and structured publisher ratings when the wearer enables web search on the glasses. |
 
 For a hosted pilot, provide HTTPS, request size limits and rate limits, including limits on pairing creation and cloud analysis. Keep temporary request bodies and authorization headers out of logs. Configure and refresh coordinates using verified branch sources before enabling radius searches. The phone can compare by city without location access. The local packaging reader uses Latin-script OCR. The optional AI route handles additional scripts or translation when a user explicitly sends a package photo and the provider is configured.
 
@@ -97,7 +106,8 @@ adb -s EMULATOR_SERIAL shell am start --user 0 -W -n dev.marketvision.app/.MainA
 
 Confirm the serial belongs to **Pixel_7_Pro** and verify user 0 before installing. The debug build defaults to the emulator host alias `10.0.2.2:8765`. Set `-PmarketApiUrl=https://your-market-api.example` for a different backend. A release build requires a configured HTTPS endpoint for lookup.
 
-- Open **Live product HUD** and aim at visible packaging barcodes. Tap a moving price label for full details. This preview needs the barcode in view and uses the phone camera.
+- Open **Activity** to review recognized products and open a result for the price, rating, facts and available sources shown in the lenses.
+- Use **Rokid** to install or update the glasses app and choose QR or manual-code pairing. The setup screen uses an official [Rokid Glasses photo](https://global.rokid.com/products/rokid-glasses).
 - Try barcode `72940754` and choose **תל אביב** (Tel Aviv) to see branch comparison and unit prices when available.
 - Try `7290000072753` or `3017620422003` for additional product lookups.
 - On Android 13 and later, use the app's language setting for English, Hebrew, Arabic or Russian. Older versions follow the system locale.
@@ -126,11 +136,11 @@ Open **Settings** to adjust **Display position**. Swipe to **Up**, **Down** or *
 
 For a barcode test, position one EAN-13, EAN-8 or UPC-A product barcode in view and select **Scan barcode**. The HUD shows the first code confirmed in two consecutive analysis results, elapsed time from the first camera frame to that read, frame size and frames analyzed per second. Select **Stop scanning** between products to take a fresh measurement. The decoder runs locally. The Pixel 7 Pro virtual camera decoded a known EAN-13 in this mode. It displayed no code with the target out of sight, cleared the read on restart, and released the camera on stop and exit. The RV101 wearer confirmed a correct retail barcode read. Wearable barcode throughput remains to be measured.
 
-Version 0.8.0 separates product boxes from identity lookup. Boxes and readable Latin-script text stay visible during a lookup and when the catalog returns no match. Barcode and catalog-confirmed identities retrieve prices and available Open Food Facts details. **Settings → Enable web search** lets a paired build send a stable package title to the configured search provider. An exact structured product result can supply a description, source link, and publisher rating. Camera images stay on the glasses. Hebrew and Arabic package text recognition, logo-only identification, and physical placement at typical shopping distances need further work.
+Live view uses the bundled MediaPipe hand model, object bounds and packaging evidence to select held products. The cards show a recent branch price when found. When it is missing, a short fact can take its place. **Settings → Enable web search** lets a paired build search by product name or barcode when the backend has a Brave Search API key. An exact structured product result can supply a description and a publisher rating with its count. A matching published GTIN can lead to a regular-price lookup in the official branch data. The publisher and URL appear in **Details**. Camera images stay on the glasses. Packaging OCR currently reads Latin script.
 
-At a 480 × 398 viewport on the Pixel 7 Pro emulator, a barcode from the virtual camera completed the three-point calibration. The rendered label moved right and up as the view changed, cleared when the barcode left view, and returned after relaunch using the saved calibration. **Scan barcode** also decoded the target after leaving **Follow label**.
+An earlier Pixel 7 Pro emulator build verified three-point barcode calibration in the 480 × 398 viewport. The fixed cards use the display’s own coordinates. The calibration guide remains available as a camera diagnostic.
 
-The Pixel 7 Pro emulator verified the 480 × 398 layout, 640 × 480 frame delivery, and camera release on manual stop and when leaving the app. Build and lint checks passed. Hi Rokid reported RV101 firmware `1.29.013`. The wearer reported a first frame and **640 × 480 at 24.9 FPS** on the physical RV101. This is the frame callback rate measured by the calibration probe. The wearer confirmed all five marks are visible in both lenses and asked for a higher position. Optical error and motion latency for **Follow label** still need a physical RV101 check.
+The Pixel 7 Pro emulator verified the 480 × 398 layout, 640 × 480 frame delivery, and camera release on manual stop and when leaving the app. Build and lint checks passed. Hi Rokid reported RV101 firmware `1.29.013`. The wearer reported a first frame and **640 × 480 at 24.9 FPS** on the physical RV101. This is the frame callback rate measured by the calibration probe. The wearer confirmed all five marks are visible in both lenses and asked for a higher position. Held-product selection and fixed-card readability still need a physical RV101 check.
 
 ## Remaining acceptance and coverage
 

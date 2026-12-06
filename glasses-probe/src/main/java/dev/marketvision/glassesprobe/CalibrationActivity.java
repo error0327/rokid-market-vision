@@ -6,10 +6,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.drawable.InsetDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -27,26 +30,41 @@ import android.widget.TextView;
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.OptIn;
 import androidx.camera.core.CameraSelector;
+import androidx.camera.core.ExperimentalGetImage;
+import androidx.camera.core.FocusMeteringAction;
 import androidx.camera.core.ImageAnalysis;
 import androidx.camera.core.ImageProxy;
+import androidx.camera.core.SurfaceOrientedMeteringPointFactory;
 import androidx.camera.core.resolutionselector.ResolutionSelector;
 import androidx.camera.core.resolutionselector.ResolutionStrategy;
 import androidx.camera.lifecycle.ProcessCameraProvider;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.activity.result.ActivityResultLauncher;
+import com.google.mlkit.vision.barcode.BarcodeScanner;
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions;
+import com.google.mlkit.vision.barcode.BarcodeScanning;
+import com.google.mlkit.vision.barcode.ZoomSuggestionOptions;
+import com.google.mlkit.vision.barcode.common.Barcode;
+import com.google.mlkit.vision.common.InputImage;
+import dev.marketvision.link.HotspotOffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class CalibrationActivity extends ComponentActivity {
     static final String SHOW_PAIRING = "dev.marketvision.glassesprobe.SHOW_PAIRING";
     private static final int GREEN = Color.rgb(130, 255, 168);
     private static final long START_TIMEOUT_MS = 10_000;
-    private static final long TEXT_INTERVAL_MS = 700;
+    private static final long HELD_SCAN_INTERVAL_MS = 160;
+    private static final long PAIRING_PREVIEW_INTERVAL_MS = 90;
+    private static final long QR_FALLBACK_INTERVAL_MS = 500;
     private static final String DISPLAY_POSITION = "display_position";
     private static final int MAX_POSITION_STEPS = 4;
     private static final int DEFAULT_POSITION_STEPS = -2;
@@ -58,13 +76,19 @@ public final class CalibrationActivity extends ComponentActivity {
     private static final List<String> LANGUAGES = List.of("", "en", "he", "ar", "ru");
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Handler cameraHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService qrFallbackWorker = Executors.newSingleThreadExecutor();
     private final HudNavigation navigation = new HudNavigation();
     private final List<Button> hudButtons = new ArrayList<>();
     private ProcessCameraProvider provider;
     private ImageAnalysis analysis;
     private BarcodeProbeAnalyzer barcodeAnalyzer;
+    private BarcodeScanner qrScanner;
     private PackageTextAnalyzer packageTextAnalyzer;
-    private long nextTextAt;
+    private long nextHeldScanAt;
+    private long nextPairingPreviewAt;
+    private long nextQrFallbackAt;
+    private boolean qrFallbackPending;
     private boolean autoScene = true;
     private boolean cameraPermissionPending;
     private Runnable requestCameraPermission;
@@ -80,6 +104,7 @@ public final class CalibrationActivity extends ComponentActivity {
     private Button align;
     private Button details;
     private Button pairPhone;
+    private Button pairWithCode;
     private Button language;
     private CalibrationMarks marks;
     private LensHudView lensOverlay;
@@ -90,9 +115,14 @@ public final class CalibrationActivity extends ComponentActivity {
     private ActivityResultLauncher<String> voicePermission;
     private List<String> voiceCodes = List.of();
     private boolean pairing;
+    private boolean scanningQr;
+    private boolean usingPairCode;
+    private HotspotOffer scannedOffer;
+    private ActivityResultLauncher<String[]> wifiPermission;
     private LinearLayout adjustments;
     private LinearLayout webControls;
     private Button webSetting;
+    private Button durationSetting;
     private Button settings;
     private Button alignmentSettings;
     private Button up;
@@ -109,7 +139,7 @@ public final class CalibrationActivity extends ComponentActivity {
             setPositionEditing(false);
         }
     };
-    private enum CameraMode { OFF, FRAMES, BARCODE, FOLLOW }
+    private enum CameraMode { OFF, FRAMES, BARCODE, FOLLOW, PAIR_QR }
 
     private CameraMode mode = CameraMode.OFF;
     private CameraMode pendingMode = CameraMode.FRAMES;
@@ -148,6 +178,7 @@ public final class CalibrationActivity extends ComponentActivity {
             if (granted) startCamera(pendingMode);
             else {
                 autoScene = false;
+                if (pendingMode == CameraMode.PAIR_QR) cancelPairing();
                 status.setText(R.string.camera_denied);
             }
         });
@@ -158,6 +189,13 @@ public final class CalibrationActivity extends ComponentActivity {
         voicePermission = registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
             if (granted) voice.listen();
             else status.setText(R.string.voice_denied);
+        });
+        wifiPermission = registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(), result -> {
+            var offer = scannedOffer;
+            scannedOffer = null;
+            if (offer == null || !pairing) return;
+            if (wifiAllowed()) joinPhoneHotspot(offer);
+            else finishPairing(R.string.pair_hotspot_permission);
         });
 
         LinearLayout screen = new LinearLayout(this);
@@ -205,11 +243,12 @@ public final class CalibrationActivity extends ComponentActivity {
         align = control(followActions, R.string.follow_calibrate, () -> lensTracking.handleAction());
         details = control(followActions, R.string.market_details, this::showMarketDetails);
         details.setOnLongClickListener(view -> {
-            requestVoice(lensTracking.actionCodes());
+            requestVoice(lensTracking.codes());
             return true;
         });
         settings = control(followActions, R.string.settings, () -> setPositionEditing(true));
         pairPhone = control(followActions, R.string.pair_phone, this::pairPhone);
+        pairWithCode = control(followActions, R.string.pair_with_code, this::startCodePairing);
         language = control(followActions, R.string.language_setting, this::chooseLanguage);
 
         adjustments = controls(layout);
@@ -225,6 +264,7 @@ public final class CalibrationActivity extends ComponentActivity {
         adjustments.setVisibility(View.GONE);
         webControls = controls(layout);
         webSetting = control(webControls, R.string.scene_enable_web, this::toggleWebSearch);
+        durationSetting = control(webControls, R.string.scene_card_duration_title, this::chooseDisplayDuration);
         webControls.setVisibility(View.GONE);
 
         topSpace = new View(this);
@@ -241,7 +281,8 @@ public final class CalibrationActivity extends ComponentActivity {
         market = new LensMarket(this, wearable, () -> lensTracking.redraw());
         updateWebSetting();
         lensTracking = new LensTracking(lensOverlay, align, status, getPreferences(MODE_PRIVATE), mainHandler,
-            market::label, this::updateMarketControls);
+            market::card, this::updateMarketControls, wearable::recordActivity);
+        updateDurationSetting();
         updatePosition();
         updateCameraControls();
         setContentView(root);
@@ -259,6 +300,14 @@ public final class CalibrationActivity extends ComponentActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        wearable.setActivityVisible(true);
+        if (scanningQr && !cameraPermissionPending && mode == CameraMode.OFF) toggleCamera(CameraMode.PAIR_QR);
+        if (!pairing && wearable.usesHotspot() && wifiAllowed()) {
+            wearable.restoreHotspot(this, ready -> {
+                if (ready) market.reset();
+                else if (!pairing) status.setText(R.string.pair_hotspot_reopen);
+            });
+        }
         resumeShopping();
     }
 
@@ -320,10 +369,11 @@ public final class CalibrationActivity extends ComponentActivity {
 
     @Override
     protected void onPause() {
+        wearable.setActivityVisible(false);
         navigation.reset();
         voice.pause();
-        if (pairing) cancelPairing();
-        stopCamera(R.string.camera_off);
+        if (usingPairCode) cancelPairing();
+        if (mode != CameraMode.OFF) stopCamera(R.string.camera_off);
         super.onPause();
     }
 
@@ -331,18 +381,19 @@ public final class CalibrationActivity extends ComponentActivity {
     protected void onDestroy() {
         wearable.close();
         voice.close();
+        qrFallbackWorker.shutdownNow();
         super.onDestroy();
     }
 
     private void pairPhone() {
         if (pairing) {
             cancelPairing();
-            status.setText(R.string.camera_off);
             return;
         }
         if (wearable.isPaired()) {
             showHudDialog(new AlertDialog.Builder(this)
-                .setMessage(R.string.pair_disconnect_message)
+                .setMessage(R.string.pair_manage_message)
+                .setNeutralButton(R.string.pair_scan_qr, (dialog, button) -> startQrPairing())
                 .setPositiveButton(R.string.pair_disconnect, (dialog, button) -> {
                     pairPhone.setEnabled(false);
                     wearable.disconnect(success -> {
@@ -355,7 +406,22 @@ public final class CalibrationActivity extends ComponentActivity {
                 .setNegativeButton(android.R.string.cancel, null), AlertDialog.BUTTON_NEGATIVE);
             return;
         }
+        startQrPairing();
+    }
+
+    private void startQrPairing() {
         if (mode != CameraMode.OFF) stopCamera(R.string.camera_off);
+        pairing = true;
+        scanningQr = true;
+        updateCameraControls();
+        pairPhone.requestFocus();
+        toggleCamera(CameraMode.PAIR_QR);
+    }
+
+    private void startCodePairing() {
+        if (mode != CameraMode.OFF) stopCamera(R.string.camera_off);
+        scanningQr = false;
+        usingPairCode = true;
         pairing = true;
         updateCameraControls();
         pairPhone.requestFocus();
@@ -368,18 +434,53 @@ public final class CalibrationActivity extends ComponentActivity {
 
             @Override
             public void finished(int message) {
-                pairing = false;
-                market.reset();
-                updateCameraControls();
-                status.setText(message);
-                if (message == R.string.pair_success) resumeShopping();
+                finishPairing(message);
             }
         });
     }
 
+    private void acceptPairingQr(HotspotOffer offer) {
+        scanningQr = false;
+        stopCamera(R.string.pair_hotspot_joining);
+        if (wifiAllowed()) {
+            joinPhoneHotspot(offer);
+        } else {
+            scannedOffer = offer;
+            wifiPermission.launch(Build.VERSION.SDK_INT >= 33
+                ? new String[]{Manifest.permission.NEARBY_WIFI_DEVICES}
+                : new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION});
+        }
+    }
+
+    private boolean wifiAllowed() {
+        String permission = Build.VERSION.SDK_INT >= 33 ? Manifest.permission.NEARBY_WIFI_DEVICES
+            : Manifest.permission.ACCESS_FINE_LOCATION;
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void joinPhoneHotspot(HotspotOffer offer) {
+        status.setText(R.string.pair_hotspot_joining);
+        wearable.startHotspot(this, offer, this::finishPairing);
+    }
+
+    private void finishPairing(int message) {
+        pairing = false;
+        scanningQr = false;
+        usingPairCode = false;
+        market.reset();
+        updateCameraControls();
+        status.setText(message);
+        if (message == R.string.pair_success) resumeShopping();
+    }
+
     private void cancelPairing() {
         pairing = false;
+        scanningQr = false;
+        usingPairCode = false;
+        scannedOffer = null;
         wearable.cancel();
+        if (mode == CameraMode.PAIR_QR) stopCamera(R.string.camera_off);
+        else status.setText(R.string.camera_off);
         updateCameraControls();
     }
 
@@ -399,7 +500,25 @@ public final class CalibrationActivity extends ComponentActivity {
     }
 
     private void showMarketDetails() {
-        showMarketDetails(lensTracking.actionCodes(), false);
+        showMarketDetails(lensTracking.codes(), false);
+    }
+
+    private void chooseDisplayDuration() {
+        var options = ProductCards.DURATION_SECONDS;
+        int selected = options.indexOf(lensTracking.displaySeconds());
+        CharSequence[] choices = options.stream().map(seconds -> getString(R.string.scene_card_seconds, seconds))
+            .toArray(CharSequence[]::new);
+        showHudDialog(new AlertDialog.Builder(this)
+            .setTitle(R.string.scene_card_duration_title)
+            .setSingleChoiceItems(choices, selected, (dialog, index) -> {
+                lensTracking.setDisplaySeconds(options.get(index));
+                updateDurationSetting();
+                dialog.dismiss();
+            }).setNegativeButton(android.R.string.cancel, null), 0);
+    }
+
+    private void updateDurationSetting() {
+        durationSetting.setText(getString(R.string.scene_card_duration, lensTracking.displaySeconds()));
     }
 
     private void showMarketDetails(List<String> codes, boolean spoken) {
@@ -554,6 +673,7 @@ public final class CalibrationActivity extends ComponentActivity {
         int offset = positionSteps * STEP_PERCENT;
         topSpace.setLayoutParams(weightedHeight(TRAVEL_PERCENT + offset));
         bottomSpace.setLayoutParams(weightedHeight(TRAVEL_PERCENT - offset));
+        lensOverlay.setVerticalOffset(offset / 100f);
         up.setEnabled(positionSteps > -MAX_POSITION_STEPS);
         down.setEnabled(positionSteps < MAX_POSITION_STEPS);
         center.setEnabled(positionSteps != 0);
@@ -622,7 +742,10 @@ public final class CalibrationActivity extends ComponentActivity {
         firstReadDelay = -1;
         firstBarcode = null;
         frames = 0;
-        nextTextAt = 0;
+        nextHeldScanAt = 0;
+        nextPairingPreviewAt = 0;
+        nextQrFallbackAt = 0;
+        qrFallbackPending = false;
         updateCameraControls();
         if (mode == CameraMode.FOLLOW) follow.requestFocus();
         status.setText(R.string.camera_waiting);
@@ -635,26 +758,44 @@ public final class CalibrationActivity extends ComponentActivity {
                 provider = pending.get();
                 var builder = new ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST);
-                if (mode == CameraMode.BARCODE || mode == CameraMode.FOLLOW) {
+                if (mode == CameraMode.BARCODE || mode == CameraMode.FOLLOW || mode == CameraMode.PAIR_QR) {
                     builder.setResolutionSelector(new ResolutionSelector.Builder()
                         .setResolutionStrategy(new ResolutionStrategy(new Size(1440, 1080),
                             ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
                         .build());
-                    barcodeAnalyzer = new BarcodeProbeAnalyzer();
+                    if (mode != CameraMode.PAIR_QR) barcodeAnalyzer = new BarcodeProbeAnalyzer();
                 }
-                if (mode == CameraMode.FOLLOW) packageTextAnalyzer = new PackageTextAnalyzer();
+                if (mode == CameraMode.FOLLOW) packageTextAnalyzer = new PackageTextAnalyzer(this);
                 analysis = builder.build();
                 analysis.setAnalyzer(main, frame -> inspectFrame(token, frame, main));
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, analysis);
+                var camera = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, analysis);
+                if (mode == CameraMode.PAIR_QR) {
+                    var options = new BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                        .enableAllPotentialBarcodes();
+                    var zoom = camera.getCameraInfo().getZoomState().getValue();
+                    if (zoom != null && zoom.getMaxZoomRatio() > 1f) {
+                        options.setZoomSuggestionOptions(new ZoomSuggestionOptions.Builder(ratio -> {
+                            if (token != session || mode != CameraMode.PAIR_QR) return false;
+                            camera.getCameraControl().setZoomRatio(ratio);
+                            return true;
+                        }).setMaxSupportedZoomRatio(Math.min(zoom.getMaxZoomRatio(), 2f)).build());
+                    }
+                    qrScanner = BarcodeScanning.getClient(options.build());
+                    var center = new SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(.5f, .5f);
+                    var focus = new FocusMeteringAction.Builder(center, FocusMeteringAction.FLAG_AF).build();
+                    if (camera.getCameraInfo().isFocusMeteringSupported(focus)) {
+                        camera.getCameraControl().startFocusAndMetering(focus);
+                    }
+                }
             } catch (InterruptedException error) {
                 Thread.currentThread().interrupt();
-                stopCamera(R.string.camera_unavailable);
+                cameraFailed(R.string.camera_unavailable);
             } catch (ExecutionException | RuntimeException error) {
-                stopCamera(R.string.camera_unavailable);
+                cameraFailed(R.string.camera_unavailable);
             }
         }, main);
-        mainHandler.postDelayed(() -> {
-            if (token == session && firstFrameDelay < 0) stopCamera(R.string.camera_timed_out);
+        cameraHandler.postDelayed(() -> {
+            if (token == session && firstFrameDelay < 0) cameraFailed(R.string.camera_timed_out);
         }, START_TIMEOUT_MS);
     }
 
@@ -665,27 +806,43 @@ public final class CalibrationActivity extends ComponentActivity {
         }
         frameWidth = frame.getWidth();
         frameHeight = frame.getHeight();
+        long now = SystemClock.elapsedRealtime();
         if (firstFrameDelay < 0) {
-            long now = SystemClock.elapsedRealtime();
             firstFrameDelay = now - startedAt;
             sampleStart = now;
             if (mode == CameraMode.BARCODE) status.setText(R.string.scan_aim);
             if (mode == CameraMode.FOLLOW) status.setText(R.string.scene_looking);
-            if (mode != CameraMode.FOLLOW) mainHandler.postDelayed(() -> reportRate(token), 1_000);
+            if (mode == CameraMode.PAIR_QR) {
+                status.setText(R.string.pair_qr_aim);
+                cameraHandler.postDelayed(() -> {
+                    if (token == session && mode == CameraMode.PAIR_QR) status.setText(R.string.pair_qr_move);
+                }, 7_000);
+            }
+            else if (mode != CameraMode.FOLLOW) cameraHandler.postDelayed(() -> reportRate(token), 1_000);
         }
 
-        long now = SystemClock.elapsedRealtime();
-        if (packageTextAnalyzer != null && !editingPosition && !lensTracking.isCalibrating()
-                && viewportWidth > 0 && viewportHeight > 0 && now >= nextTextAt) {
-            nextTextAt = now + TEXT_INTERVAL_MS;
+        if (mode == CameraMode.PAIR_QR) {
+            if (now >= nextPairingPreviewAt) {
+                nextPairingPreviewAt = now + PAIRING_PREVIEW_INTERVAL_MS;
+                marks.showCameraFrame(frame);
+            }
+            inspectPairingQr(token, frame, completionExecutor);
+            return;
+        }
+
+        if (mode == CameraMode.FOLLOW && !lensTracking.isCalibrating()) {
+            if (editingPosition || viewportWidth <= 0 || viewportHeight <= 0 || now < nextHeldScanAt) {
+                frame.close();
+                return;
+            }
+            nextHeldScanAt = now + HELD_SCAN_INTERVAL_MS;
             var geometry = new HudCalibration.Geometry(frameWidth, frameHeight,
                 frame.getImageInfo().getRotationDegrees(), viewportWidth, viewportHeight);
-            packageTextAnalyzer.analyze(frame, completionExecutor, boxes -> {
-                if (token == session && !editingPosition) lensTracking.observeDetections(geometry, boxes);
-            }, regions -> {
+            packageTextAnalyzer.analyze(frame, completionExecutor, sample -> {
                 if (token != session || editingPosition || lensTracking.isCalibrating()) return;
-                market.identify(regions, cards -> {
-                    if (token == session && !editingPosition) lensTracking.observeScene(geometry, cards);
+                var queries = lensTracking.observeScene(geometry, sample);
+                market.identify(queries, cards -> {
+                    if (token == session) lensTracking.resolveScene(cards);
                 });
             });
             return;
@@ -704,7 +861,7 @@ public final class CalibrationActivity extends ComponentActivity {
                     return;
                 }
                 if (mode == CameraMode.FOLLOW) {
-                    lensTracking.observe(new HudCalibration.Geometry(
+                    lensTracking.observeCalibration(new HudCalibration.Geometry(
                         width, height, rotation, viewportWidth, viewportHeight), read);
                 } else {
                     frames++;
@@ -732,21 +889,85 @@ public final class CalibrationActivity extends ComponentActivity {
         }
         sampleStart = now;
         frames = 0;
-        mainHandler.postDelayed(() -> reportRate(token), 1_000);
+        cameraHandler.postDelayed(() -> reportRate(token), 1_000);
+    }
+
+    @OptIn(markerClass = ExperimentalGetImage.class)
+    private void inspectPairingQr(int token, ImageProxy frame, Executor executor) {
+        var image = frame.getImage();
+        if (image == null || qrScanner == null) {
+            frame.close();
+            return;
+        }
+        try {
+            qrScanner.process(InputImage.fromMediaImage(image, frame.getImageInfo().getRotationDegrees()))
+                .addOnCompleteListener(executor, task -> {
+                    HotspotOffer offer = null;
+                    try {
+                        if (token != session) return;
+                        if (task.isSuccessful()) {
+                            for (Barcode value : task.getResult()) {
+                                offer = HotspotOffer.parse(value.getRawValue());
+                                if (offer != null) break;
+                            }
+                        }
+                        if (offer == null) queueQrFallback(token, frame);
+                    } finally {
+                        frame.close();
+                    }
+                    if (offer != null) acceptPairingQr(offer);
+                });
+        } catch (RuntimeException error) {
+            try {
+                queueQrFallback(token, frame);
+            } finally {
+                frame.close();
+            }
+        }
+    }
+
+    private void queueQrFallback(int token, ImageProxy frame) {
+        long now = SystemClock.elapsedRealtime();
+        if (token != session || qrFallbackPending || now < nextQrFallbackAt) return;
+        var luma = frame.getPlanes()[0];
+        int width = frame.getWidth();
+        int height = frame.getHeight();
+        byte[] pixels = PairingCameraFrame.copyLuma(luma.getBuffer(), luma.getRowStride(), luma.getPixelStride(),
+            width, height);
+        qrFallbackPending = true;
+        nextQrFallbackAt = now + QR_FALLBACK_INTERVAL_MS;
+        qrFallbackWorker.execute(() -> {
+            var offer = PairingQrDecoder.decode(pixels, width, height);
+            mainHandler.post(() -> {
+                if (token != session) return;
+                qrFallbackPending = false;
+                if (offer != null) acceptPairingQr(offer);
+            });
+        });
+    }
+
+    private void cameraFailed(int message) {
+        if (mode == CameraMode.PAIR_QR) {
+            cancelPairing();
+            status.setText(message);
+        } else stopCamera(message);
     }
 
     private void updateCameraControls() {
         boolean following = mode == CameraMode.FOLLOW;
         actions.setVisibility(editingPosition || following || pairing ? View.GONE : View.VISIBLE);
-        followActions.setVisibility(!editingPosition && (following || mode == CameraMode.OFF) ? View.VISIBLE : View.GONE);
+        followActions.setVisibility(!editingPosition && (following || pairing || mode == CameraMode.OFF)
+            ? View.VISIBLE : View.GONE);
         adjustments.setVisibility(editingPosition ? View.VISIBLE : View.GONE);
         webControls.setVisibility(editingPosition ? View.VISIBLE : View.GONE);
-        marks.setVisibility((following && !editingPosition) || pairing ? View.INVISIBLE : View.VISIBLE);
+        marks.setVisibility((following && !editingPosition) || (pairing && !scanningQr)
+            ? View.INVISIBLE : View.VISIBLE);
+        marks.invalidate();
         lensOverlay.setVisibility(following && !editingPosition ? View.VISIBLE : View.INVISIBLE);
         boolean aligning = following && lensTracking.isCalibrating();
         align.setVisibility(aligning ? View.VISIBLE : View.GONE);
         alignmentSettings.setVisibility(following ? View.VISIBLE : View.GONE);
-        viewport.setVisibility(!following || editingPosition ? View.VISIBLE : View.GONE);
+        viewport.setVisibility((!following || editingPosition) && !pairing ? View.VISIBLE : View.GONE);
         settings.setVisibility(!pairing && !aligning ? View.VISIBLE : View.GONE);
         follow.setVisibility(pairing ? View.GONE : View.VISIBLE);
         follow.setText(following ? R.string.scene_pause : R.string.scene_start);
@@ -760,10 +981,11 @@ public final class CalibrationActivity extends ComponentActivity {
 
     private void updateMarketControls() {
         boolean available = mode == CameraMode.FOLLOW && (wearable.isPaired() || lensTracking.hasScene());
-        int pairVisibility = mode == CameraMode.OFF
+        int pairVisibility = pairing || mode == CameraMode.OFF
             || (mode == CameraMode.FOLLOW && !lensTracking.isCalibrating() && !wearable.isPaired())
             ? View.VISIBLE : View.GONE;
         if (pairPhone.getVisibility() != pairVisibility) pairPhone.setVisibility(pairVisibility);
+        pairWithCode.setVisibility(scanningQr && !wearable.isPaired() ? View.VISIBLE : View.GONE);
         if (pairVisibility == View.VISIBLE) {
             int pairLabel = pairing ? R.string.pair_cancel
                 : wearable.isPaired() ? R.string.pair_manage : R.string.pair_phone;
@@ -771,7 +993,7 @@ public final class CalibrationActivity extends ComponentActivity {
         }
         int visibility = available ? View.VISIBLE : View.GONE;
         if (details.getVisibility() != visibility) details.setVisibility(visibility);
-        int codes = available && wearable.isPaired() ? lensTracking.actionCodes().size() : 0;
+        int codes = available && wearable.isPaired() ? lensTracking.codes().size() : 0;
         boolean hasDetails = available && (codes > 0 || lensTracking.hasScene());
         if (details.isEnabled() != hasDetails) details.setEnabled(hasDetails);
         int text = codes > 1 ? R.string.market_compare : R.string.market_details;
@@ -780,7 +1002,7 @@ public final class CalibrationActivity extends ComponentActivity {
 
     private void stopCamera(int message) {
         ++session;
-        mainHandler.removeCallbacksAndMessages(null);
+        cameraHandler.removeCallbacksAndMessages(null);
         lensTracking.stop();
         market.reset();
         mode = CameraMode.OFF;
@@ -793,6 +1015,11 @@ public final class CalibrationActivity extends ComponentActivity {
             barcodeAnalyzer.close();
             barcodeAnalyzer = null;
         }
+        if (qrScanner != null) {
+            qrScanner.close();
+            qrScanner = null;
+        }
+        marks.clearCameraFrame();
         if (packageTextAnalyzer != null) {
             packageTextAnalyzer.close();
             packageTextAnalyzer = null;
@@ -802,7 +1029,13 @@ public final class CalibrationActivity extends ComponentActivity {
     }
 
     private final class CalibrationMarks extends View {
+        private static final int PREVIEW_SIZE = 192;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint cameraPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private final RectF aimingBox = new RectF();
+        private Bitmap cameraFrame;
+        private int[] cameraPixels;
+        private boolean hasCameraFrame;
 
         CalibrationMarks() {
             super(CalibrationActivity.this);
@@ -810,11 +1043,39 @@ public final class CalibrationActivity extends ComponentActivity {
             paint.setStrokeWidth(2 * getResources().getDisplayMetrics().density);
         }
 
+        void showCameraFrame(ImageProxy frame) {
+            var luma = frame.getPlanes()[0];
+            if (cameraFrame == null) {
+                cameraFrame = Bitmap.createBitmap(PREVIEW_SIZE, PREVIEW_SIZE, Bitmap.Config.ARGB_8888);
+                cameraPixels = new int[PREVIEW_SIZE * PREVIEW_SIZE];
+            }
+            PairingCameraFrame.preview(luma.getBuffer(), luma.getRowStride(), luma.getPixelStride(),
+                frame.getWidth(), frame.getHeight(), frame.getImageInfo().getRotationDegrees(), cameraPixels, PREVIEW_SIZE);
+            cameraFrame.setPixels(cameraPixels, 0, PREVIEW_SIZE, 0, 0, PREVIEW_SIZE, PREVIEW_SIZE);
+            hasCameraFrame = true;
+            invalidate();
+        }
+
+        void clearCameraFrame() {
+            if (!hasCameraFrame) return;
+            hasCameraFrame = false;
+            invalidate();
+        }
+
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             float w = getWidth();
             float h = getHeight();
+            if (scanningQr) {
+                float half = Math.min(w, h) * .42f;
+                aimingBox.set(w * .5f - half, h * .5f - half, w * .5f + half, h * .5f + half);
+                if (hasCameraFrame) canvas.drawBitmap(cameraFrame, null, aimingBox, cameraPaint);
+                paint.setStyle(Paint.Style.STROKE);
+                canvas.drawRect(aimingBox, paint);
+                paint.setStyle(Paint.Style.FILL);
+                return;
+            }
             float arm = Math.min(w, h) * .055f;
             cross(canvas, w * .5f, h * .5f, arm);
             float cornerArm = arm * .6f;

@@ -6,125 +6,110 @@ import android.os.SystemClock;
 import android.widget.Button;
 import android.widget.TextView;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.function.BiFunction;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 final class LensTracking {
     private static final String CALIBRATION = "optical_calibration_v1";
     private static final long CALIBRATION_READ_MS = 350;
-    private static final long BARCODE_HOLD_MS = 800;
-    private static final long NAME_HOLD_MS = 2_400;
-    private static final long COMPARISON_HOLD_MS = 5_000;
+    private static final String CARD_DURATION = "product_card_seconds";
 
     private final LensHudView overlay;
     private final Button action;
     private final TextView status;
     private final SharedPreferences preferences;
     private final Handler handler;
-    private final BiFunction<String, String, String> label;
+    private final Function<ProductCards.Slot, LensHudView.Card> card;
     private final Runnable updateControls;
+    private final BiConsumer<ProductCards.Slot, LensHudView.Card> onShown;
     private final List<HudCalibration.Point> samples = new ArrayList<>(HudCalibration.TARGETS.size());
-    private final Map<String, Track> tracks = new LinkedHashMap<>();
-    private List<PositionedCard> regions = List.of();
-    private HudCalibration calibration;
+    private final HeldPackages held = new HeldPackages();
+    private final PackageTracks packages = new PackageTracks();
+    private final ProductCards productCards = new ProductCards();
+    private int displaySeconds;
     private HudCalibration.Geometry geometry;
     private BarcodeProbeAnalyzer.Observation candidate;
     private long candidateAt;
     private String calibrationCode;
     private boolean calibrating;
-    private List<String> comparison = List.of();
-    private long comparisonUntil;
-    private record Track(String code, String name, HudCalibration.Point point, boolean barcode, long expires) {}
-    private record PositionedCard(LensMarket.SceneCard card, PackageRegions.Box box, long expires) {}
+    private boolean handDetectionAvailable = true;
+    private List<DrawnCard> scheduled = List.of();
+    private record DrawnCard(ProductCards.Slot slot, LensHudView.Card card) {}
+    private int grips;
     private final Runnable expire = this::expireObservations;
 
     LensTracking(LensHudView overlay, Button action, TextView status,
-                 SharedPreferences preferences, Handler handler, BiFunction<String, String, String> label,
-                 Runnable updateControls) {
+                 SharedPreferences preferences, Handler handler, Function<ProductCards.Slot, LensHudView.Card> card,
+                 Runnable updateControls, BiConsumer<ProductCards.Slot, LensHudView.Card> onShown) {
         this.overlay = overlay;
         this.action = action;
         this.status = status;
         this.preferences = preferences;
         this.handler = handler;
-        this.label = label;
+        this.card = card;
         this.updateControls = updateControls;
-        calibration = HudCalibration.decode(preferences.getString(CALIBRATION, null));
+        this.onShown = onShown;
+        int saved = preferences.getInt(CARD_DURATION, ProductCards.DEFAULT_SECONDS);
+        displaySeconds = ProductCards.DURATION_SECONDS.contains(saved) ? saved : ProductCards.DEFAULT_SECONDS;
     }
 
-    void observe(HudCalibration.Geometry measured, BarcodeProbeAnalyzer.Read read) {
-        if (!measured.valid()) return;
+    int displaySeconds() { return displaySeconds; }
+
+    void setDisplaySeconds(int seconds) {
+        if (!ProductCards.DURATION_SECONDS.contains(seconds)) return;
+        displaySeconds = seconds;
+        preferences.edit().putInt(CARD_DURATION, seconds).apply();
+    }
+
+    void observeCalibration(HudCalibration.Geometry measured, BarcodeProbeAnalyzer.Read read) {
+        if (!calibrating || !measured.valid()) return;
         updateGeometry(measured);
-        if (calibrating) {
-            BarcodeProbeAnalyzer.Observation observation = read.single();
-            if (observation == null || observation.point() == null
-                    || (calibrationCode != null && !calibrationCode.equals(observation.code()))) {
-                if (read.distinctCodes() != 0 && candidate != null) {
-                    candidate = null;
-                    showGuide();
-                }
-            } else {
-                candidate = observation;
-                candidateAt = SystemClock.elapsedRealtime();
+        BarcodeProbeAnalyzer.Observation observation = read.single();
+        if (observation == null || observation.point() == null
+                || (calibrationCode != null && !calibrationCode.equals(observation.code()))) {
+            if (read.distinctCodes() != 0 && candidate != null) {
+                candidate = null;
+                showGuide();
             }
         } else {
-            long now = SystemClock.elapsedRealtime();
-            tracks.entrySet().removeIf(item -> item.getValue().expires() <= now);
-            for (BarcodeProbeAnalyzer.Observation observation : read.confirmed()) {
-                track(observation.code(), null, observation.point(), true, now);
-            }
-            rememberComparison(now);
-            redraw();
+            candidate = observation;
+            candidateAt = SystemClock.elapsedRealtime();
         }
         scheduleExpiry();
     }
 
-    void observeScene(HudCalibration.Geometry measured, List<LensMarket.SceneCard> cards) {
-        if (calibrating || !measured.valid()) return;
+    List<PackageTracks.Query> observeScene(HudCalibration.Geometry measured, PackageTextAnalyzer.Sample sample) {
+        if (calibrating || !measured.valid()) return List.of();
         updateGeometry(measured);
         long now = SystemClock.elapsedRealtime();
-        tracks.entrySet().removeIf(item -> item.getValue().expires() <= now);
-        List<PositionedCard> latest = new ArrayList<>(2);
-        for (var card : cards) {
-            var bounds = project(card.region().bounds());
-            if (bounds == null) continue;
-            latest.add(position(card, bounds, now));
-            if (card.code() != null) {
-                track(card.code(), card.name(), card.region().bounds().center(), false, now);
-            }
+        handDetectionAvailable = sample.handDetectionAvailable();
+        grips = sample.grips().size();
+        var detections = held.observe(sample.grips(), sample.candidates(), now);
+        boolean readable = detections.stream().anyMatch(item -> item.code() != null || !item.region().queries().isEmpty());
+        packages.observe(detections.stream().map(HeldPackages.Detection::region).collect(Collectors.toList()),
+            now, sample.textSampled() || grips == 0 || readable);
+        for (var detection : detections) {
+            packages.confirmHeldBarcode(detection.region().detectorId(), detection.code(), now);
         }
-        for (var prior : regions) {
-            if (latest.size() == 2) break;
-            if (prior.expires() > now && latest.stream().noneMatch(current -> current.box().overlap(prior.box()) > .35)) {
-                latest.add(prior);
-            }
+        productCards.expire(now);
+        for (var track : packages.visible()) {
+            if (track.seenAt(now)) productCards.show(track, now, displaySeconds * 1_000L);
         }
-        regions = latest;
-        rememberComparison(now);
         redraw();
         scheduleExpiry();
+        return visiblePackages().stream().map(PackageTracks.Track::query).collect(Collectors.toList());
     }
 
-    void observeDetections(HudCalibration.Geometry measured, List<PackageRegions.Region> detections) {
-        List<LensMarket.SceneCard> boxes = detections.stream()
-            .map(box -> new LensMarket.SceneCard(box, null, null, R.string.scene_reading, null))
-            .collect(java.util.stream.Collectors.toList());
-        observeScene(measured, boxes);
-    }
-
-    private PositionedCard position(LensMarket.SceneCard card, PackageRegions.Box box, long now) {
-        if (card.region().title().isBlank()) {
-            for (var prior : regions) {
-                if (prior.expires() > now && !prior.card().region().title().isBlank()
-                        && box.overlap(prior.box()) > .55) {
-                    return new PositionedCard(prior.card(), box, prior.expires());
-                }
-            }
-        }
-        return new PositionedCard(card, box, now + NAME_HOLD_MS);
+    void resolveScene(List<LensMarket.SceneCard> cards) {
+        if (calibrating || geometry == null) return;
+        long now = SystemClock.elapsedRealtime();
+        productCards.expire(now);
+        for (var result : cards) productCards.resolve(result);
+        redraw();
+        scheduleExpiry();
     }
 
     private void updateGeometry(HudCalibration.Geometry measured) {
@@ -134,108 +119,51 @@ final class LensTracking {
         if (calibrating) beginCalibration();
     }
 
-    private PackageRegions.Box project(PackageRegions.Box box) {
-        if (calibration == null || !calibration.geometry().equals(geometry)) return box;
-        if (!calibration.map(box.center()).inViewport()) return null;
-        var a = calibration.map(new HudCalibration.Point(box.left(), box.top()));
-        var b = calibration.map(new HudCalibration.Point(box.right(), box.bottom()));
-        var c = calibration.map(new HudCalibration.Point(box.left(), box.bottom()));
-        var d = calibration.map(new HudCalibration.Point(box.right(), box.top()));
-        var diagonal = new PackageRegions.Box(a.x(), a.y(), a.x(), a.y())
-            .union(new PackageRegions.Box(b.x(), b.y(), b.x(), b.y()));
-        var other = new PackageRegions.Box(c.x(), c.y(), c.x(), c.y())
-            .union(new PackageRegions.Box(d.x(), d.y(), d.x(), d.y()));
-        return diagonal.union(other).padded(0, 0);
-    }
-
-    private void track(String code, String name, HudCalibration.Point point, boolean barcode, long now) {
-        String key = BarcodeProbeAnalyzer.identity(code);
-        Track previous = tracks.get(key);
-        if (!barcode && previous != null && previous.barcode()) return;
-        if (point != null && calibration != null && calibration.geometry().equals(geometry)) {
-            point = calibration.map(point);
-        }
-        if (point == null || !point.inViewport()) {
-            if (barcode) tracks.remove(key);
-            return;
-        }
-        if (previous == null && tracks.size() >= 2) return;
-        String displayName = name != null || previous == null ? name : previous.name();
-        String lookupCode = previous == null ? code : previous.code();
-        var position = previous == null ? point : previous.point().follow(point);
-        tracks.put(key, new Track(lookupCode, displayName, position, barcode,
-            now + (barcode ? BARCODE_HOLD_MS : NAME_HOLD_MS)));
-    }
-
     List<String> codes() {
-        return tracks.values().stream().sorted(Comparator.comparingDouble(track -> track.point().x()))
-            .map(Track::code).collect(java.util.stream.Collectors.toList());
-    }
-
-    List<String> actionCodes() {
-        return SystemClock.elapsedRealtime() < comparisonUntil ? comparison : codes();
+        var unique = new LinkedHashMap<String, String>();
+        for (var track : visiblePackages()) {
+            if (track.code() != null) unique.putIfAbsent(BarcodeProbeAnalyzer.identity(track.code()), track.code());
+        }
+        return List.copyOf(unique.values());
     }
 
     List<String> provisionalDetails() {
         var context = status.getContext();
-        return regions.stream().filter(item -> matchingTrack(item) == null || item.card().web() != null)
-            .sorted(Comparator.comparingDouble(item -> item.box().center().x()))
-            .map(item -> item.card().web() == null ? item.card().label(context) : item.card().webDetails(context))
-            .collect(java.util.stream.Collectors.toList());
+        return visiblePackages().stream().map(track -> {
+            var result = track.result();
+            String text = String.join("\n", track.readings());
+            String details = result != null && result.web() != null ? result.webDetails(context)
+                : track.code() == null ? sceneMessage(track) : "";
+            if (text.isBlank()) return details;
+            return details.isBlank() ? text : text + "\n" + details;
+        }).filter(text -> !text.isBlank()).collect(Collectors.toList());
     }
 
-    boolean hasScene() { return !regions.isEmpty(); }
-
-    private void rememberComparison(long now) {
-        List<String> visible = codes();
-        if (visible.size() == 2) {
-            comparison = visible;
-            comparisonUntil = now + COMPARISON_HOLD_MS;
-        } else if (!comparison.containsAll(visible)) {
-            comparison = List.of();
-            comparisonUntil = 0;
-        }
-    }
+    boolean hasScene() { return !productCards.visible().isEmpty(); }
 
     void redraw() {
         updateControls.run();
         if (calibrating || geometry == null) return;
-        var tags = new ArrayList<LensHudView.Tag>(2);
-        var provisional = new ArrayList<LensHudView.Tag>(2);
-        var rendered = new HashSet<String>();
-        for (var item : regions) {
-            var matched = matchingTrack(item);
-            var context = status.getContext();
-            if (matched == null) {
-                provisional.add(new LensHudView.Tag(item.box().center(), item.card().label(context), item.box()));
-            } else if (rendered.add(matched.code())) {
-                String title = label.apply(matched.code(), matched.name());
-                if (item.card().web() != null) title += "\n" + item.card().webLine(context);
-                tags.add(new LensHudView.Tag(item.box().center(), title, item.box()));
-            }
+        var slots = productCards.visible();
+        var cards = slots.stream().map(card).collect(Collectors.toList());
+        updateTrackingStatus(cards.size());
+        var draw = new ArrayList<DrawnCard>(slots.size());
+        for (int i = 0; i < slots.size(); i++) draw.add(new DrawnCard(slots.get(i), cards.get(i)));
+        if (!draw.equals(scheduled)) {
+            scheduled = draw;
+            overlay.showCards(cards, draw.isEmpty() ? null : () -> {
+                for (var shown : draw) onShown.accept(shown.slot(), shown.card());
+            });
         }
-        for (var track : tracks.values()) {
-            if (tags.size() == 2) break;
-            if (rendered.add(track.code())) {
-                tags.add(new LensHudView.Tag(track.point(), label.apply(track.code(), track.name()), null));
-            }
-        }
-        for (var tag : provisional) {
-            if (tags.size() == 2) break;
-            tags.add(tag);
-        }
-        tags.sort(Comparator.comparingDouble(tag -> tag.point().x()));
-        updateTrackingStatus(tags.size());
-        overlay.showLabels(tags);
     }
 
-    private Track matchingTrack(PositionedCard item) {
-        if (item.card().code() != null) {
-            Track exact = tracks.get(BarcodeProbeAnalyzer.identity(item.card().code()));
-            if (exact != null) return exact;
-        }
-        return tracks.values().stream().filter(track -> track.barcode() && item.box().contains(track.point()))
-            .findFirst().orElse(null);
+    private List<PackageTracks.Track> visiblePackages() {
+        return productCards.visible().stream().map(ProductCards.Slot::track).collect(Collectors.toList());
+    }
+
+    private String sceneMessage(PackageTracks.Track track) {
+        var result = track.result();
+        return result == null ? status.getContext().getString(R.string.scene_reading) : result.message(status.getContext());
     }
 
     void handleAction() {
@@ -265,10 +193,9 @@ final class LensTracking {
             beginCalibration();
             status.setText(R.string.follow_retry_calibration);
         } else {
-            calibration = next;
             preferences.edit().putString(CALIBRATION, next.encode()).apply();
             calibrating = false;
-            overlay.show(null, null);
+            overlay.showGuide(null);
             action.setText(R.string.follow_calibrate);
             action.setEnabled(true);
             redraw();
@@ -300,53 +227,44 @@ final class LensTracking {
 
     private void showGuide() {
         int step = samples.size();
-        overlay.show(HudCalibration.TARGETS.get(step), null);
+        overlay.showGuide(HudCalibration.TARGETS.get(step));
         status.setText(status.getContext().getString(R.string.follow_guide, step + 1, HudCalibration.TARGETS.size()));
     }
 
     private void clearObservation() {
         candidate = null;
-        tracks.clear();
-        regions = List.of();
-        comparison = List.of();
-        comparisonUntil = 0;
+        held.clear();
+        packages.clear();
+        productCards.clear();
+        scheduled = List.of();
+        grips = 0;
+        handDetectionAvailable = true;
         if (!calibrating) {
-            overlay.show(null, null);
+            overlay.showGuide(null);
             if (geometry != null) updateTrackingStatus(0);
         }
     }
 
     private void updateTrackingStatus(int count) {
-        int message = count == 0 ? R.string.scene_looking : count == 1 ? R.string.scene_one : R.string.scene_two;
+        int message = count == 2 ? R.string.scene_two
+            : count == 1 ? R.string.scene_one
+            : !handDetectionAvailable ? R.string.scene_hand_unavailable
+            : grips > 0 ? R.string.scene_lift
+            : R.string.scene_looking;
         if (!status.getText().equals(status.getContext().getString(message))) status.setText(message);
     }
 
     private void scheduleExpiry() {
         handler.removeCallbacks(expire);
         long next = candidate == null ? Long.MAX_VALUE : candidateAt + CALIBRATION_READ_MS;
-        if (comparisonUntil > 0) next = Math.min(next, comparisonUntil);
-        for (Track track : tracks.values()) next = Math.min(next, track.expires());
-        for (PositionedCard card : regions) next = Math.min(next, card.expires());
+        for (var slot : productCards.visible()) next = Math.min(next, slot.expiresAt());
         if (next != Long.MAX_VALUE) handler.postDelayed(expire, Math.max(1, next - SystemClock.elapsedRealtime()));
     }
 
     private void expireObservations() {
         long now = SystemClock.elapsedRealtime();
-        if (candidate != null && now >= candidateAt + CALIBRATION_READ_MS) {
-            candidate = null;
-        }
-        boolean changed = tracks.entrySet().removeIf(item -> item.getValue().expires() <= now);
-        int previousSize = regions.size();
-        regions = regions.stream().filter(item -> item.expires() > now).collect(java.util.stream.Collectors.toList());
-        changed |= regions.size() != previousSize;
-        if (comparisonUntil > 0 && now >= comparisonUntil) {
-            comparisonUntil = 0;
-            comparison = List.of();
-            changed = true;
-        }
-        if (changed) {
-            redraw();
-        }
+        if (candidate != null && now >= candidateAt + CALIBRATION_READ_MS) candidate = null;
+        if (productCards.expire(now)) redraw();
         scheduleExpiry();
     }
 }

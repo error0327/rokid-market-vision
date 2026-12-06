@@ -1,6 +1,15 @@
 # Market Vision AI remaining development plan
 
-The next milestone is to validate **Follow label** on the physical Rokid RV101. The first shopping pilot ends when you can scan or compare two products in the aisle, see sourced prices in the lenses, and keep the phone in your pocket during the shopping session.
+## Current milestone — recognize once and keep scanning
+
+1. Accept a usable name or barcode from a single readable sample when the grip and package association is strong. Keep motion corroboration for weaker associations and leave camera images on the glasses.
+2. Give each recognized product a timed HUD card independent of the camera track. Default to 20 seconds, selectable in Settings. Keep two fixed slots and reuse the oldest slot when a third distinct product is recognized.
+3. Continue scanning while the cards are visible and while market requests run. Use the official catalog to match read names, the verified GTIN for branch prices, and opt-in web search for product identity, description and publisher ratings. Apply late replies to the product that requested them.
+4. Verify brief reads, dropped camera tracks, successive and simultaneous products, result ordering and expiry with automated tests. Check settings and the HUD in the Pixel 7 Pro emulator, and record any outstanding RV101 optics and in-hand tests separately.
+
+The first shopping pilot ends when you can scan or compare two products in the aisle, see sourced prices in the lenses, and keep the phone in your pocket during the shopping session. On the physical RV101, test a brief front-label read while holding the product at the center of your view, lower it, and confirm that the first card stays visible while a second product is recognized. Repeat with two products held together.
+
+## Earlier milestones
 
 ## Starting point
 
@@ -40,6 +49,6 @@ Use the existing native camera and display path for the first slice. Prove a sup
 
 ## Verification
 
-Build and lint affected Android modules with JDK 17. Run the focused wearable and mobile unit tests and `python -m unittest backend.test_market` when backend behavior changes. Use Pixel_7_Pro for repeatable checks and record RV101 checks separately. Physical phone deployment requires the user's request and verification of the selected device and personal profile. No GitHub remote was configured when this plan was written. Add a remote and branch workflow once the destination is known.
+Build and lint affected Android modules with JDK 17. Run the focused wearable and mobile unit tests and `python -m unittest backend.test_market` when backend behavior changes. Use Pixel_7_Pro for repeatable checks and record RV101 checks separately. Physical phone deployment requires the user's request and verification of the selected device and personal profile.
 
 The [implementation checklist](todo.md) holds the small tasks and their pass conditions. The [project roadmap](../docs/ROADMAP.md) retains the original phase structure.
